@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
+    <title>Double Dribble 3D - Basketball</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <div id="loading-screen">
+        <div class="loader-content">
+            <div class="basketball-spinner"></div>
+            <h1>DOUBLE DRIBBLE 3D</h1>
+            <p>Loading...</p>
+        </div>
+    </div>
+
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Main Menu -->
+    <div id="main-menu" class="screen hidden">
+        <div class="menu-container">
+            <h1 class="game-title">DOUBLE DRIBBLE <span class="title-3d">3D</span></h1>
+            <div class="menu-subtitle">A BASKETBALL EXPERIENCE</div>
+            <div class="menu-buttons">
+                <button class="menu-btn" id="btn-new-season">NEW SEASON</button>
+                <button class="menu-btn" id="btn-quick-game">QUICK GAME</button>
+                <button class="menu-btn" id="btn-how-to-play">HOW TO PLAY</button>
+            </div>
+            <div class="controls-hint">
+                <span class="hint-keyboard">WASD + SPACE</span>
+                <span class="hint-divider">|</span>
+                <span class="hint-controller">GAMEPAD SUPPORTED</span>
+                <span class="hint-divider">|</span>
+                <span class="hint-touch">TOUCH CONTROLS</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- How To Play -->
+    <div id="how-to-play-screen" class="screen hidden">
+        <div class="modal-container">
+            <h2>HOW TO PLAY</h2>
+            <div class="controls-grid">
+                <div class="control-section">
+                    <h3>KEYBOARD</h3>
+                    <div class="control-row"><span class="key">WASD / Arrows</span><span>Move Player</span></div>
+                    <div class="control-row"><span class="key">SPACE</span><span>Shoot / Block / Jump</span></div>
+                    <div class="control-row"><span class="key">E</span><span>Pass</span></div>
+                    <div class="control-row"><span class="key">Q</span><span>Switch Player</span></div>
+                    <div class="control-row"><span class="key">SHIFT</span><span>Sprint</span></div>
+                    <div class="control-row"><span class="key">F</span><span>Steal</span></div>
+                </div>
+                <div class="control-section">
+                    <h3>XBOX CONTROLLER</h3>
+                    <div class="control-row"><span class="key">Left Stick</span><span>Move Player</span></div>
+                    <div class="control-row"><span class="key">A Button</span><span>Shoot / Block</span></div>
+                    <div class="control-row"><span class="key">B Button</span><span>Pass</span></div>
+                    <div class="control-row"><span class="key">X Button</span><span>Switch Player</span></div>
+                    <div class="control-row"><span class="key">Right Trigger</span><span>Sprint</span></div>
+                    <div class="control-row"><span class="key">Y Button</span><span>Steal</span></div>
+                </div>
+                <div class="control-section">
+                    <h3>TOUCH (MOBILE)</h3>
+                    <div class="control-row"><span class="key">Left Joystick</span><span>Move Player</span></div>
+                    <div class="control-row"><span class="key">SHOOT Button</span><span>Shoot / Block</span></div>
+                    <div class="control-row"><span class="key">PASS Button</span><span>Pass</span></div>
+                    <div class="control-row"><span class="key">SWITCH Button</span><span>Switch Player</span></div>
+                </div>
+            </div>
+            <div class="gameplay-tips">
+                <h3>GAMEPLAY</h3>
+                <p>Score 2 points from inside the arc, 3 points from beyond it.</p>
+                <p>Hold SHOOT to charge your shot - release at the peak for best accuracy!</p>
+                <p>A shot meter appears when shooting - green zone means a good release.</p>
+            </div>
+            <button class="menu-btn" id="btn-back-howto">BACK</button>
+        </div>
+    </div>
+
+    <!-- Team Select (Quick Game) -->
+    <div id="team-select-screen" class="screen hidden">
+        <div class="modal-container wide">
+            <h2>SELECT TEAMS</h2>
+            <div class="team-select-grid">
+                <div class="team-select-col">
+                    <h3>YOUR TEAM</h3>
+                    <div id="home-team-list" class="team-list"></div>
+                </div>
+                <div class="team-select-vs">VS</div>
+                <div class="team-select-col">
+                    <h3>OPPONENT</h3>
+                    <div id="away-team-list" class="team-list"></div>
+                </div>
+            </div>
+            <div class="team-select-actions">
+                <button class="menu-btn" id="btn-back-teamselect">BACK</button>
+                <button class="menu-btn primary" id="btn-start-quickgame">PLAY BALL!</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Draft Screen -->
+    <div id="draft-screen" class="screen hidden">
+        <div class="draft-container">
+            <h2>PLAYER DRAFT</h2>
+            <div class="draft-info">
+                <span id="draft-round">Round 1</span>
+                <span id="draft-pick">Pick 1</span>
+                <span id="draft-team-name">Your Team</span>
+            </div>
+            <div class="draft-layout">
+                <div class="draft-available">
+                    <h3>AVAILABLE PLAYERS</h3>
+                    <div id="draft-player-pool" class="player-pool"></div>
+                </div>
+                <div class="draft-roster">
+                    <h3>YOUR ROSTER</h3>
+                    <div id="draft-your-roster" class="roster-list"></div>
+                </div>
+            </div>
+            <div class="draft-player-detail" id="draft-player-detail">
+                <p>Select a player to see details</p>
+            </div>
+            <div class="draft-actions">
+                <button class="menu-btn primary" id="btn-draft-player" disabled>DRAFT PLAYER</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Coaching Screen -->
+    <div id="coaching-screen" class="screen hidden">
+        <div class="modal-container wide">
+            <h2>COACHING</h2>
+            <div class="coaching-layout">
+                <div class="coaching-roster">
+                    <h3>LINEUP</h3>
+                    <div class="lineup-slots">
+                        <div class="lineup-slot" data-position="PG"><span class="pos-label">PG</span><span class="slot-player" id="slot-pg">Empty</span></div>
+                        <div class="lineup-slot" data-position="SG"><span class="pos-label">SG</span><span class="slot-player" id="slot-sg">Empty</span></div>
+                        <div class="lineup-slot" data-position="SF"><span class="pos-label">SF</span><span class="slot-player" id="slot-sf">Empty</span></div>
+                        <div class="lineup-slot" data-position="PF"><span class="pos-label">PF</span><span class="slot-player" id="slot-pf">Empty</span></div>
+                        <div class="lineup-slot" data-position="C"><span class="pos-label">C</span><span class="slot-player" id="slot-c">Empty</span></div>
+                    </div>
+                    <h3>BENCH</h3>
+                    <div id="bench-players" class="bench-list"></div>
+                </div>
+                <div class="coaching-strategy">
+                    <h3>STRATEGY</h3>
+                    <div class="strategy-option">
+                        <label>OFFENSE</label>
+                        <select id="offense-strategy">
+                            <option value="balanced">Balanced</option>
+                            <option value="inside">Post Up (Inside)</option>
+                            <option value="outside">Three-Point (Outside)</option>
+                            <option value="fastbreak">Fast Break</option>
+                        </select>
+                    </div>
+                    <div class="strategy-option">
+                        <label>DEFENSE</label>
+                        <select id="defense-strategy">
+                            <option value="man">Man-to-Man</option>
+                            <option value="zone">Zone Defense</option>
+                            <option value="press">Full Court Press</option>
+                        </select>
+                    </div>
+                    <div class="strategy-option">
+                        <label>PACE</label>
+                        <select id="pace-strategy">
+                            <option value="normal">Normal</option>
+                            <option value="fast">Up-Tempo</option>
+                            <option value="slow">Slow & Methodical</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+            <div class="coaching-actions">
+                <button class="menu-btn" id="btn-back-coaching">BACK</button>
+                <button class="menu-btn primary" id="btn-start-game">START GAME</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Season Overview -->
+    <div id="season-screen" class="screen hidden">
+        <div class="season-container">
+            <h2>SEASON <span id="season-year"></span></h2>
+            <div class="season-tabs">
+                <button class="tab-btn active" data-tab="schedule">SCHEDULE</button>
+                <button class="tab-btn" data-tab="standings">STANDINGS</button>
+                <button class="tab-btn" data-tab="roster">ROSTER</button>
+            </div>
+            <div class="tab-content" id="tab-schedule">
+                <div id="season-schedule" class="schedule-list"></div>
+            </div>
+            <div class="tab-content hidden" id="tab-standings">
+                <div id="season-standings" class="standings-table"></div>
+            </div>
+            <div class="tab-content hidden" id="tab-roster">
+                <div id="season-roster" class="roster-detail"></div>
+            </div>
+            <div class="season-actions">
+                <button class="menu-btn" id="btn-season-coach">COACHING</button>
+                <button class="menu-btn primary" id="btn-next-game">PLAY NEXT GAME</button>
+                <button class="menu-btn" id="btn-season-menu">MAIN MENU</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game HUD -->
+    <div id="game-hud" class="hidden">
+        <div class="hud-top">
+            <div class="hud-team home">
+                <span class="team-name" id="hud-home-name">HOME</span>
+                <span class="team-score" id="hud-home-score">0</span>
+            </div>
+            <div class="hud-center">
+                <div class="game-clock" id="hud-clock">12:00</div>
+                <div class="game-quarter" id="hud-quarter">Q1</div>
+                <div class="shot-clock" id="hud-shot-clock">24</div>
+            </div>
+            <div class="hud-team away">
+                <span class="team-score" id="hud-away-score">0</span>
+                <span class="team-name" id="hud-away-name">AWAY</span>
+            </div>
+        </div>
+        <div class="hud-bottom">
+            <div class="player-info" id="hud-player-info">
+                <span class="player-name" id="hud-current-player"></span>
+                <span class="player-pos" id="hud-current-pos"></span>
+            </div>
+            <div class="shot-meter-container hidden" id="shot-meter-container">
+                <div class="shot-meter">
+                    <div class="shot-meter-fill" id="shot-meter-fill"></div>
+                    <div class="shot-meter-sweet" id="shot-meter-sweet"></div>
+                </div>
+            </div>
+            <div class="action-hint" id="action-hint"></div>
+        </div>
+    </div>
+
+    <!-- Touch Controls -->
+    <div id="touch-controls" class="hidden">
+        <div id="touch-joystick" class="touch-joystick">
+            <div id="joystick-base" class="joystick-base">
+                <div id="joystick-thumb" class="joystick-thumb"></div>
+            </div>
+        </div>
+        <div class="touch-buttons">
+            <button class="touch-btn" id="touch-shoot">SHOOT</button>
+            <button class="touch-btn" id="touch-pass">PASS</button>
+            <button class="touch-btn small" id="touch-switch">SWITCH</button>
+            <button class="touch-btn small" id="touch-sprint">SPRINT</button>
+        </div>
+    </div>
+
+    <!-- Game Over / Half Time -->
+    <div id="overlay-screen" class="screen hidden">
+        <div class="overlay-content">
+            <h2 id="overlay-title">GAME OVER</h2>
+            <div id="overlay-scores" class="overlay-scores"></div>
+            <div id="overlay-message" class="overlay-message"></div>
+            <div class="overlay-actions" id="overlay-actions"></div>
+        </div>
+    </div>
+
+    <!-- Playoff Bracket -->
+    <div id="playoff-screen" class="screen hidden">
+        <div class="season-container">
+            <h2>PLAYOFFS</h2>
+            <div id="playoff-bracket" class="playoff-bracket"></div>
+            <div class="season-actions">
+                <button class="menu-btn primary" id="btn-playoff-next">PLAY NEXT GAME</button>
+                <button class="menu-btn" id="btn-playoff-menu">MAIN MENU</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,500 @@
+// === UI MANAGER - All screen management and HUD ===
+import { TEAM_DATA, POSITIONS, getStatColor } from './utils.js';
+
+export class UIManager {
+    constructor() {
+        this.screens = {
+            loading: document.getElementById('loading-screen'),
+            mainMenu: document.getElementById('main-menu'),
+            howToPlay: document.getElementById('how-to-play-screen'),
+            teamSelect: document.getElementById('team-select-screen'),
+            draft: document.getElementById('draft-screen'),
+            coaching: document.getElementById('coaching-screen'),
+            season: document.getElementById('season-screen'),
+            hud: document.getElementById('game-hud'),
+            overlay: document.getElementById('overlay-screen'),
+            playoff: document.getElementById('playoff-screen'),
+        };
+
+        this.hudElements = {
+            homeName: document.getElementById('hud-home-name'),
+            homeScore: document.getElementById('hud-home-score'),
+            awayName: document.getElementById('hud-away-name'),
+            awayScore: document.getElementById('hud-away-score'),
+            clock: document.getElementById('hud-clock'),
+            quarter: document.getElementById('hud-quarter'),
+            shotClock: document.getElementById('hud-shot-clock'),
+            currentPlayer: document.getElementById('hud-current-player'),
+            currentPos: document.getElementById('hud-current-pos'),
+            shotMeterContainer: document.getElementById('shot-meter-container'),
+            shotMeterFill: document.getElementById('shot-meter-fill'),
+            actionHint: document.getElementById('action-hint'),
+        };
+
+        this._selectedHomeTeam = 0;
+        this._selectedAwayTeam = 1;
+    }
+
+    hideAll() {
+        Object.values(this.screens).forEach(s => {
+            if (s) s.classList.add('hidden');
+        });
+    }
+
+    show(screenName) {
+        this.hideAll();
+        if (this.screens[screenName]) {
+            this.screens[screenName].classList.remove('hidden');
+        }
+    }
+
+    showLoading() { this.show('loading'); }
+
+    hideLoading() {
+        this.screens.loading?.classList.add('hidden');
+    }
+
+    // === MAIN MENU ===
+    showMainMenu(callbacks) {
+        this.show('mainMenu');
+
+        document.getElementById('btn-new-season').onclick = callbacks.onNewSeason;
+        document.getElementById('btn-quick-game').onclick = callbacks.onQuickGame;
+        document.getElementById('btn-how-to-play').onclick = callbacks.onHowToPlay;
+    }
+
+    // === HOW TO PLAY ===
+    showHowToPlay(onBack) {
+        this.show('howToPlay');
+        document.getElementById('btn-back-howto').onclick = onBack;
+    }
+
+    // === TEAM SELECT ===
+    showTeamSelect(onStart, onBack) {
+        this.show('teamSelect');
+
+        const homeList = document.getElementById('home-team-list');
+        const awayList = document.getElementById('away-team-list');
+
+        this._renderTeamCards(homeList, this._selectedHomeTeam, (idx) => {
+            this._selectedHomeTeam = idx;
+            this._renderTeamCards(homeList, idx);
+        });
+        this._renderTeamCards(awayList, this._selectedAwayTeam, (idx) => {
+            this._selectedAwayTeam = idx;
+            this._renderTeamCards(awayList, idx);
+        });
+
+        document.getElementById('btn-start-quickgame').onclick = () => {
+            onStart(this._selectedHomeTeam, this._selectedAwayTeam);
+        };
+        document.getElementById('btn-back-teamselect').onclick = onBack;
+    }
+
+    _renderTeamCards(container, selectedIdx, onSelect) {
+        container.innerHTML = '';
+        TEAM_DATA.forEach((team, i) => {
+            const card = document.createElement('div');
+            card.className = `team-card ${i === selectedIdx ? 'selected' : ''}`;
+            card.innerHTML = `
+                <div class="team-color-swatch" style="background:${team.color1};"></div>
+                <span class="team-card-name">${team.city} ${team.name}</span>
+            `;
+            card.onclick = () => {
+                if (onSelect) onSelect(i);
+            };
+            container.appendChild(card);
+        });
+    }
+
+    // === DRAFT ===
+    showDraft(draftSystem, onDraft) {
+        this.show('draft');
+
+        const updateDraftUI = () => {
+            document.getElementById('draft-round').textContent = `Round ${draftSystem.currentRound}`;
+            document.getElementById('draft-pick').textContent = `Pick ${draftSystem.currentPick + 1}`;
+            const teamIdx = draftSystem.getCurrentTeamIndex();
+            const team = draftSystem.teams[teamIdx];
+            document.getElementById('draft-team-name').textContent = `${team.city} ${team.name}`;
+
+            draftSystem.renderPlayerPool(document.getElementById('draft-player-pool'));
+            draftSystem.renderRoster(document.getElementById('draft-your-roster'));
+
+            const btn = document.getElementById('btn-draft-player');
+            btn.disabled = !draftSystem.selectedPlayer || !draftSystem.isHumanTurn;
+        };
+
+        document.getElementById('btn-draft-player').onclick = () => {
+            if (draftSystem.isHumanTurn && draftSystem.selectedPlayer) {
+                draftSystem.draftSelectedPlayer();
+                if (draftSystem.isDraftOver) {
+                    onDraft(draftSystem.teams);
+                } else {
+                    updateDraftUI();
+                }
+            }
+        };
+
+        // Enable/disable draft button when player selected
+        const poolContainer = document.getElementById('draft-player-pool');
+        poolContainer.addEventListener('click', () => {
+            setTimeout(() => {
+                const btn = document.getElementById('btn-draft-player');
+                btn.disabled = !draftSystem.selectedPlayer || !draftSystem.isHumanTurn;
+            }, 10);
+        });
+
+        updateDraftUI();
+    }
+
+    // === COACHING ===
+    showCoaching(team, strategy, onStart, onBack) {
+        this.show('coaching');
+
+        const starters = team.starters || team.roster.slice(0, 5);
+        const bench = team.roster.filter(p => !starters.find(s => s.id === p.id));
+        const positions = ['PG', 'SG', 'SF', 'PF', 'C'];
+
+        let activeSlot = null;
+        let currentStarters = [...starters];
+
+        const renderLineup = () => {
+            positions.forEach((pos, i) => {
+                const slotEl = document.getElementById(`slot-${pos.toLowerCase()}`);
+                if (currentStarters[i]) {
+                    slotEl.textContent = `${currentStarters[i].name} (${currentStarters[i].overall})`;
+                } else {
+                    slotEl.textContent = 'Empty';
+                }
+            });
+        };
+
+        const renderBench = () => {
+            const benchEl = document.getElementById('bench-players');
+            const currentBench = team.roster.filter(p => !currentStarters.find(s => s.id === p.id));
+            benchEl.innerHTML = '';
+            currentBench.forEach(p => {
+                const el = document.createElement('div');
+                el.className = 'bench-player';
+                el.innerHTML = `<span style="color:#ffd700;font-weight:700;width:25px;">${p.position}</span><span>${p.name}</span><span style="margin-left:auto;color:#4ade80;">${p.overall}</span>`;
+                el.onclick = () => {
+                    if (activeSlot !== null) {
+                        // Swap with starter
+                        const old = currentStarters[activeSlot];
+                        currentStarters[activeSlot] = p;
+                        renderLineup();
+                        renderBench();
+                        activeSlot = null;
+                        document.querySelectorAll('.lineup-slot').forEach(s => s.classList.remove('active'));
+                    }
+                };
+                benchEl.appendChild(el);
+            });
+        };
+
+        renderLineup();
+        renderBench();
+
+        // Click on lineup slot to swap
+        document.querySelectorAll('.lineup-slot').forEach((slot, i) => {
+            slot.onclick = () => {
+                document.querySelectorAll('.lineup-slot').forEach(s => s.classList.remove('active'));
+                slot.classList.add('active');
+                activeSlot = i;
+            };
+        });
+
+        // Strategy
+        document.getElementById('offense-strategy').value = strategy.offense;
+        document.getElementById('defense-strategy').value = strategy.defense;
+        document.getElementById('pace-strategy').value = strategy.pace;
+
+        document.getElementById('btn-start-game').onclick = () => {
+            strategy.offense = document.getElementById('offense-strategy').value;
+            strategy.defense = document.getElementById('defense-strategy').value;
+            strategy.pace = document.getElementById('pace-strategy').value;
+            team.starters = currentStarters;
+            onStart(currentStarters, strategy);
+        };
+
+        document.getElementById('btn-back-coaching').onclick = onBack;
+    }
+
+    // === SEASON SCREEN ===
+    showSeason(seasonMode, callbacks) {
+        this.show('season');
+        document.getElementById('season-year').textContent = seasonMode.seasonYear;
+
+        // Tabs
+        const tabs = document.querySelectorAll('.tab-btn');
+        const contents = {
+            schedule: document.getElementById('tab-schedule'),
+            standings: document.getElementById('tab-standings'),
+            roster: document.getElementById('tab-roster'),
+        };
+
+        tabs.forEach(tab => {
+            tab.onclick = () => {
+                tabs.forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                Object.values(contents).forEach(c => c.classList.add('hidden'));
+                contents[tab.dataset.tab].classList.remove('hidden');
+            };
+        });
+        // Default to schedule
+        tabs[0].click();
+
+        // Schedule
+        this._renderSchedule(seasonMode);
+
+        // Standings
+        this._renderStandings(seasonMode);
+
+        // Roster
+        this._renderSeasonRoster(seasonMode);
+
+        // Buttons
+        document.getElementById('btn-next-game').onclick = callbacks.onNextGame;
+        document.getElementById('btn-season-coach').onclick = callbacks.onCoaching;
+        document.getElementById('btn-season-menu').onclick = callbacks.onMainMenu;
+    }
+
+    _renderSchedule(seasonMode) {
+        const container = document.getElementById('season-schedule');
+        container.innerHTML = '';
+        const schedule = seasonMode.getScheduleForDisplay();
+        const humanIdx = seasonMode.humanTeamIndex;
+
+        for (const g of schedule) {
+            if (!g.isHuman) continue; // Only show human games
+            const div = document.createElement('div');
+            div.className = `schedule-game ${g.isNext ? 'next' : ''} ${g.played ? 'played' : ''}`;
+
+            const isHome = g.home === humanIdx;
+            const opponentName = isHome ? g.awayName : g.homeName;
+            const location = isHome ? 'HOME' : 'AWAY';
+
+            let resultStr = '';
+            if (g.played) {
+                const ourScore = isHome ? g.homeScore : g.awayScore;
+                const theirScore = isHome ? g.awayScore : g.homeScore;
+                const won = ourScore > theirScore;
+                resultStr = `<span class="result ${won ? '' : 'loss'}">${won ? 'W' : 'L'} ${ourScore}-${theirScore}</span>`;
+            } else if (g.isNext) {
+                resultStr = '<span style="color:#ff6b35;">NEXT</span>';
+            }
+
+            div.innerHTML = `
+                <span class="game-num">#${g.gameNum}</span>
+                <span class="matchup">${location} vs ${opponentName}</span>
+                ${resultStr}
+            `;
+            container.appendChild(div);
+        }
+    }
+
+    _renderStandings(seasonMode) {
+        const container = document.getElementById('season-standings');
+        const standings = seasonMode.getStandings();
+        const humanIdx = seasonMode.humanTeamIndex;
+
+        container.innerHTML = `
+            <table>
+                <tr><th>#</th><th>TEAM</th><th>W</th><th>L</th><th>PCT</th><th>PF</th><th>PA</th></tr>
+                ${standings.map((s, i) => `
+                    <tr class="${s.teamIndex === humanIdx ? 'your-team' : ''}">
+                        <td>${i + 1}</td>
+                        <td>${s.team.city} ${s.team.name}</td>
+                        <td>${s.wins}</td>
+                        <td>${s.losses}</td>
+                        <td>${s.pct}</td>
+                        <td>${s.pointsFor}</td>
+                        <td>${s.pointsAgainst}</td>
+                    </tr>
+                `).join('')}
+            </table>
+        `;
+    }
+
+    _renderSeasonRoster(seasonMode) {
+        const container = document.getElementById('season-roster');
+        const team = seasonMode.getHumanTeam();
+        const starters = team.starters || team.roster.slice(0, 5);
+
+        container.innerHTML = `
+            <div class="roster-player-row header">
+                <span></span><span>NAME</span><span>OVR</span>
+                <span>SPD</span><span>SHT</span><span>3PT</span>
+                <span>DEF</span><span>PAS</span><span>REB</span>
+            </div>
+            ${team.roster.map(p => {
+                const isStarter = starters.find(s => s.id === p.id);
+                return `
+                    <div class="roster-player-row" style="${isStarter ? 'color:#ffd700;' : ''}">
+                        <span>${p.position}</span>
+                        <span>${p.name}${isStarter ? ' *' : ''}</span>
+                        <span style="color:#4ade80;">${p.overall}</span>
+                        <span>${p.stats.speed}</span>
+                        <span>${p.stats.shooting}</span>
+                        <span>${p.stats.three}</span>
+                        <span>${p.stats.defense}</span>
+                        <span>${p.stats.passing}</span>
+                        <span>${p.stats.rebounding}</span>
+                    </div>
+                `;
+            }).join('')}
+        `;
+    }
+
+    // === GAME HUD ===
+    showHUD(homeName, awayName) {
+        this.hideAll();
+        this.screens.hud.classList.remove('hidden');
+        this.hudElements.homeName.textContent = homeName;
+        this.hudElements.awayName.textContent = awayName;
+        this.updateScore(0, 0);
+    }
+
+    updateScore(home, away) {
+        this.hudElements.homeScore.textContent = home;
+        this.hudElements.awayScore.textContent = away;
+    }
+
+    updateClock(time, quarter, shotClock) {
+        this.hudElements.clock.textContent = time;
+        this.hudElements.quarter.textContent = quarter;
+        this.hudElements.shotClock.textContent = shotClock;
+
+        // Flash shot clock when low
+        if (shotClock <= 5) {
+            this.hudElements.shotClock.style.color = '#ff0000';
+            this.hudElements.shotClock.style.fontSize = '1.4rem';
+        } else {
+            this.hudElements.shotClock.style.color = '#ff4444';
+            this.hudElements.shotClock.style.fontSize = '1.2rem';
+        }
+    }
+
+    updatePlayerInfo(name, position) {
+        this.hudElements.currentPlayer.textContent = name;
+        this.hudElements.currentPos.textContent = position;
+    }
+
+    showShotMeter(show, charge) {
+        this.hudElements.shotMeterContainer.classList.toggle('hidden', !show);
+        if (show) {
+            this.hudElements.shotMeterFill.style.width = `${charge * 100}%`;
+        }
+    }
+
+    setActionHint(text) {
+        this.hudElements.actionHint.textContent = text;
+    }
+
+    // === OVERLAY (HALFTIME / GAME OVER) ===
+    showOverlay(title, homeTeam, homeScore, awayTeam, awayScore, message, isWin, buttons) {
+        this.screens.overlay.classList.remove('hidden');
+
+        document.getElementById('overlay-title').textContent = title;
+        document.getElementById('overlay-scores').innerHTML = `
+            <div class="score-team">
+                <span class="name">${homeTeam}</span>
+                ${homeScore}
+            </div>
+            <span class="score-vs">-</span>
+            <div class="score-team">
+                <span class="name">${awayTeam}</span>
+                ${awayScore}
+            </div>
+        `;
+        const msgEl = document.getElementById('overlay-message');
+        msgEl.textContent = message;
+        msgEl.className = `overlay-message ${isWin ? '' : 'loss'}`;
+
+        const actionsEl = document.getElementById('overlay-actions');
+        actionsEl.innerHTML = '';
+        buttons.forEach(({ text, primary, onClick }) => {
+            const btn = document.createElement('button');
+            btn.className = `menu-btn ${primary ? 'primary' : ''}`;
+            btn.textContent = text;
+            btn.onclick = onClick;
+            actionsEl.appendChild(btn);
+        });
+    }
+
+    hideOverlay() {
+        this.screens.overlay.classList.add('hidden');
+    }
+
+    // === PLAYOFFS ===
+    showPlayoffs(seasonMode, callbacks) {
+        this.show('playoff');
+        const bracket = seasonMode.playoffBracket;
+        if (!bracket) return;
+
+        const container = document.getElementById('playoff-bracket');
+        const humanIdx = seasonMode.humanTeamIndex;
+        container.innerHTML = '';
+
+        // Semis
+        const semisDiv = document.createElement('div');
+        semisDiv.className = 'bracket-round';
+        semisDiv.innerHTML = '<h4>SEMIFINALS</h4>';
+        for (const game of bracket.semis) {
+            semisDiv.appendChild(this._renderBracketMatchup(game, seasonMode, humanIdx));
+        }
+        container.appendChild(semisDiv);
+
+        // Finals
+        if (bracket.finals) {
+            const finalsDiv = document.createElement('div');
+            finalsDiv.className = 'bracket-round';
+            finalsDiv.innerHTML = '<h4>FINALS</h4>';
+            finalsDiv.appendChild(this._renderBracketMatchup(bracket.finals, seasonMode, humanIdx));
+            container.appendChild(finalsDiv);
+
+            if (bracket.champion != null) {
+                const champDiv = document.createElement('div');
+                champDiv.className = 'bracket-round';
+                champDiv.innerHTML = `<h4>CHAMPION</h4>
+                    <div class="bracket-matchup" style="border-color:#ffd700;">
+                        <div class="bracket-team winner ${bracket.champion === humanIdx ? 'your-team' : ''}">
+                            ${seasonMode.teams[bracket.champion].city} ${seasonMode.teams[bracket.champion].name}
+                        </div>
+                    </div>`;
+                container.appendChild(champDiv);
+            }
+        }
+
+        const nextGame = seasonMode._getNextPlayoffGame();
+        const btnNext = document.getElementById('btn-playoff-next');
+        if (nextGame && !seasonMode.isPlayoffsOver()) {
+            btnNext.classList.remove('hidden');
+            btnNext.onclick = callbacks.onNextGame;
+        } else {
+            btnNext.classList.add('hidden');
+        }
+        document.getElementById('btn-playoff-menu').onclick = callbacks.onMainMenu;
+    }
+
+    _renderBracketMatchup(game, seasonMode, humanIdx) {
+        const div = document.createElement('div');
+        div.className = 'bracket-matchup';
+        const homeTeam = seasonMode.teams[game.home];
+        const awayTeam = seasonMode.teams[game.away];
+
+        div.innerHTML = `
+            <div class="bracket-team ${game.winner === game.home ? 'winner' : ''} ${game.home === humanIdx ? 'your-team' : ''}">
+                <span>${homeTeam.city} ${homeTeam.name}</span>
+                <span>${game.played ? game.homeScore : ''}</span>
+            </div>
+            <div class="bracket-divider"></div>
+            <div class="bracket-team ${game.winner === game.away ? 'winner' : ''} ${game.away === humanIdx ? 'your-team' : ''}">
+                <span>${awayTeam.city} ${awayTeam.name}</span>
+                <span>${game.played ? game.awayScore : ''}</span>
+            </div>
+        `;
+        return div;
+    }
+}

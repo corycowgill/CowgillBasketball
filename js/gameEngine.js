@@ -1,0 +1,831 @@
+// === GAME ENGINE - Core basketball game logic ===
+import * as THREE from 'three';
+import { COURT, dist2D, clamp, formatTime } from './utils.js';
+import { createCourt } from './court.js';
+import { createHoop } from './hoop.js';
+import { createBall, updateBallPhysics, checkScore } from './ball.js';
+import { createPlayerModel, animatePlayer, playerJump, setPlayerSelected } from './player.js';
+import { Controls } from './controls.js';
+import { AI } from './ai.js';
+
+export class GameEngine {
+    constructor(canvas) {
+        this.canvas = canvas;
+        this.scene = null;
+        this.camera = null;
+        this.renderer = null;
+        this.controls = new Controls();
+        this.ai = new AI();
+
+        this.isRunning = false;
+        this.isPaused = false;
+        this.gameState = null;
+        this.players = [];      // game state player objects
+        this.playerModels = []; // Three.js models
+        this.ball = null;
+        this.hoops = [];
+
+        this.shotCharge = 0;
+        this.isShooting = false;
+        this.shotReleased = false;
+
+        this.onScoreCallback = null;
+        this.onClockCallback = null;
+        this.onGameOverCallback = null;
+        this.onQuarterEndCallback = null;
+        this.onShotClockCallback = null;
+        this.onShotMeterCallback = null;
+        this._lastShotDist = 0;
+        this._lastShooterTeam = null;
+
+        this._initThree();
+    }
+
+    _initThree() {
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x0a0a1a);
+        this.scene.fog = new THREE.Fog(0x0a0a1a, 50, 80);
+
+        this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+        this.camera.position.set(0, 35, 45);
+        this.camera.lookAt(0, 0, 0);
+
+        this.renderer = new THREE.WebGLRenderer({
+            canvas: this.canvas,
+            antialias: true,
+            powerPreference: 'high-performance',
+        });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.0;
+
+        window.addEventListener('resize', () => {
+            this.camera.aspect = window.innerWidth / window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    }
+
+    startGame(homeTeam, awayTeam, strategy) {
+        // Clear old scene objects
+        this._clearScene();
+
+        this.gameState = {
+            homeTeam: homeTeam,
+            awayTeam: awayTeam,
+            homeScore: 0,
+            awayScore: 0,
+            quarter: 1,
+            maxQuarters: 4,
+            quarterTime: 300,    // 5 minutes per quarter (game seconds)
+            clock: 300,
+            shotClock: 24,
+            possession: 'home',  // 'home' or 'away'
+            attackDir: 1,        // 1 = attacking right hoop, -1 = attacking left
+            isPlaying: true,
+            lastScorer: null,
+            offenseStrategy: strategy?.offense || 'balanced',
+            defenseStrategy: strategy?.defense || 'man',
+            pace: strategy?.pace || 'normal',
+            inbound: true,
+            inboundTimer: 2,
+            justScored: false,
+            justScoredTimer: 0,
+        };
+
+        // Build court
+        createCourt(this.scene);
+
+        // Build hoops
+        this.hoops = [
+            createHoop(this.scene, 'left'),
+            createHoop(this.scene, 'right'),
+        ];
+
+        // Build ball
+        this.ball = createBall(this.scene);
+        this.ball.position.set(0, 3, 0);
+
+        // Build players
+        this._createPlayers(homeTeam, awayTeam);
+
+        // Set initial possession
+        this._setupPossession('home', 1);
+
+        // Show touch controls on mobile
+        this.controls.showTouchControls(this.controls.isMobile);
+
+        // Start
+        this.isRunning = true;
+        this.isPaused = false;
+        this.shotCharge = 0;
+        this.isShooting = false;
+    }
+
+    _clearScene() {
+        const dispose = (obj) => {
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) {
+                if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+                else obj.material.dispose();
+            }
+            if (obj.children) {
+                [...obj.children].forEach(dispose);
+            }
+        };
+        while (this.scene.children.length > 0) {
+            const child = this.scene.children[0];
+            dispose(child);
+            this.scene.remove(child);
+        }
+        this.players = [];
+        this.playerModels = [];
+        this.hoops = [];
+    }
+
+    _createPlayers(homeTeam, awayTeam) {
+        const homeColor1 = parseInt(homeTeam.color1.replace('#', ''), 16);
+        const homeColor2 = parseInt(homeTeam.color2.replace('#', ''), 16);
+        const awayColor1 = parseInt(awayTeam.color1.replace('#', ''), 16);
+        const awayColor2 = parseInt(awayTeam.color2.replace('#', ''), 16);
+
+        const starters = ['PG', 'SG', 'SF', 'PF', 'C'];
+
+        // Home team (human controlled)
+        for (let i = 0; i < 5; i++) {
+            const pd = homeTeam.starters?.[i] || homeTeam.roster[i];
+            const model = createPlayerModel(pd, homeColor1, homeColor2);
+            this.scene.add(model);
+            this.playerModels.push(model);
+
+            this.players.push({
+                id: pd.id,
+                name: pd.name,
+                position: pd.position || starters[i],
+                team: 'home',
+                stats: pd.stats,
+                model: model,
+                x: 0, z: 0,
+                moveX: 0, moveZ: 0,
+                hasBall: false,
+                isHuman: i === 0, // Control PG by default
+                isControlled: i === 0,
+                aiAction: 'idle',
+                aiPassTarget: null,
+                wantsShoot: false,
+                wantsPass: false,
+                wantsSteal: false,
+                facing: 1,
+            });
+        }
+
+        // Away team (AI)
+        for (let i = 0; i < 5; i++) {
+            const pd = awayTeam.starters?.[i] || awayTeam.roster[i];
+            const model = createPlayerModel(pd, awayColor1, awayColor2);
+            this.scene.add(model);
+            this.playerModels.push(model);
+
+            this.players.push({
+                id: pd.id,
+                name: pd.name,
+                position: pd.position || starters[i],
+                team: 'away',
+                stats: pd.stats,
+                model: model,
+                x: 0, z: 0,
+                moveX: 0, moveZ: 0,
+                hasBall: false,
+                isHuman: false,
+                isControlled: false,
+                aiAction: 'idle',
+                aiPassTarget: null,
+                wantsShoot: false,
+                wantsPass: false,
+                wantsSteal: false,
+                facing: -1,
+            });
+        }
+
+        // Initial positions
+        this._positionPlayersForTipoff();
+    }
+
+    _positionPlayersForTipoff() {
+        const positions = [
+            { x: -8, z: -8 }, { x: -8, z: 8 }, { x: -15, z: 0 }, { x: -5, z: -14 }, { x: -2, z: 2 },
+            { x: 8, z: -8 }, { x: 8, z: 8 }, { x: 15, z: 0 }, { x: 5, z: -14 }, { x: 2, z: -2 },
+        ];
+        for (let i = 0; i < this.players.length; i++) {
+            const p = this.players[i];
+            const pos = positions[i];
+            p.x = pos.x;
+            p.z = pos.z;
+            p.model.position.set(p.x, 0, p.z);
+        }
+    }
+
+    _setupPossession(team, attackDir) {
+        this.gameState.possession = team;
+        this.gameState.attackDir = attackDir;
+        this.gameState.shotClock = 24;
+        this.gameState.inbound = true;
+        this.gameState.inboundTimer = 1.5;
+
+        // Give ball to point guard of possessing team
+        const pg = this.players.find(p => p.team === team && p.position === 'PG');
+        if (pg) {
+            this._giveBall(pg);
+        }
+
+        // Position teams for inbound
+        const dir = attackDir;
+        const halfL = COURT.LENGTH / 2;
+        const inboundX = -dir * (halfL - 10);
+
+        this.players.forEach((p, i) => {
+            if (p.team === team) {
+                const idx = this.players.filter(pp => pp.team === team).indexOf(p);
+                p.x = inboundX + dir * (idx * 5);
+                p.z = -10 + idx * 5;
+            } else {
+                const idx = this.players.filter(pp => pp.team !== team).indexOf(p);
+                p.x = dir * (5 + idx * 5);
+                p.z = -10 + idx * 5;
+            }
+            p.model.position.set(p.x, 0, p.z);
+        });
+    }
+
+    _giveBall(player) {
+        // Remove ball from everyone
+        this.players.forEach(p => p.hasBall = false);
+        player.hasBall = true;
+        this.ball.userData.isHeld = true;
+        this.ball.userData.holder = player;
+        this.ball.userData.isShot = false;
+        this.ball.userData.isFree = false;
+        this.ball.userData.velocity.set(0, 0, 0);
+    }
+
+    update(dt) {
+        if (!this.isRunning || this.isPaused) return;
+
+        const gs = this.gameState;
+        if (!gs || !gs.isPlaying) return;
+
+        // Cap dt
+        dt = Math.min(dt, 0.05);
+
+        // Update controls
+        this.controls.update();
+
+        // Inbound delay
+        if (gs.inbound) {
+            gs.inboundTimer -= dt;
+            if (gs.inboundTimer <= 0) {
+                gs.inbound = false;
+            }
+            this._updateBallPosition();
+            this._updateCamera(dt);
+            this.renderer.render(this.scene, this.camera);
+            return;
+        }
+
+        // Just scored celebration delay
+        if (gs.justScored) {
+            gs.justScoredTimer -= dt;
+            if (gs.justScoredTimer <= 0) {
+                gs.justScored = false;
+                // Switch possession
+                const newTeam = gs.lastScorer === 'home' ? 'away' : 'home';
+                const newDir = newTeam === 'home' ? 1 : -1;
+                this._setupPossession(newTeam, newDir);
+            }
+            this._updateBallPosition();
+            this._updateModels(dt);
+            this._updateCamera(dt);
+            this.renderer.render(this.scene, this.camera);
+            return;
+        }
+
+        // Game clock
+        gs.clock -= dt;
+        if (gs.clock <= 0) {
+            gs.clock = 0;
+            this._endQuarter();
+            return;
+        }
+
+        // Shot clock
+        gs.shotClock -= dt;
+        if (gs.shotClock <= 0) {
+            gs.shotClock = 0;
+            this._shotClockViolation();
+            return;
+        }
+
+        // --- Human input ---
+        this._handleHumanInput(dt);
+
+        // --- AI ---
+        this.ai.update(this.players, this.ball, {
+            possession: gs.possession,
+            attackDir: gs.attackDir,
+            offenseStrategy: gs.offenseStrategy,
+            defenseStrategy: gs.defenseStrategy,
+            pace: gs.pace,
+        }, dt);
+
+        // --- Process AI actions ---
+        this._processAIActions(dt);
+
+        // --- Move players ---
+        this._movePlayers(dt);
+
+        // --- Ball physics ---
+        this._updateBallPosition();
+        if (!this.ball.userData.isHeld) {
+            updateBallPhysics(this.ball, dt, this.hoops);
+        }
+
+        // --- Shot charge ---
+        if (this.isShooting) {
+            this.shotCharge += dt * 2.0; // Takes ~0.5s to fill
+            if (this.shotCharge > 1) this.shotCharge = 1;
+        }
+
+        // --- Check scoring ---
+        const scoredSide = checkScore(this.ball, this.hoops);
+        if (scoredSide) {
+            this._handleScore(scoredSide);
+        }
+
+        // --- Loose ball pickup ---
+        if (this.ball.userData.isFree && !this.ball.userData.isShot) {
+            this._checkBallPickup();
+        }
+
+        // --- Update visuals ---
+        this._updateModels(dt);
+        this._updateSelectionRings();
+        this._updateCamera(dt);
+
+        // --- Callbacks ---
+        if (this.onClockCallback) {
+            this.onClockCallback(formatTime(gs.clock), `Q${gs.quarter}`, Math.ceil(gs.shotClock));
+        }
+        if (this.onShotClockCallback) {
+            this.onShotClockCallback(Math.ceil(gs.shotClock));
+        }
+
+        // Render
+        this.renderer.render(this.scene, this.camera);
+    }
+
+    _handleHumanInput(dt) {
+        const ctrl = this.controls;
+        const activePlayer = this.players.find(p => p.isControlled);
+        if (!activePlayer) return;
+
+        // Movement
+        const speed = ctrl.actions.sprint ? 18 : 12;
+        const speedMult = activePlayer.stats.speed / 75;
+        activePlayer.moveX = ctrl.move.x * speed * speedMult * dt;
+        activePlayer.moveZ = ctrl.move.z * speed * speedMult * dt;
+
+        // Facing direction
+        if (ctrl.move.x !== 0 || ctrl.move.z !== 0) {
+            activePlayer.facing = ctrl.move.x > 0 ? 1 : ctrl.move.x < 0 ? -1 : activePlayer.facing;
+        }
+
+        // Shoot
+        if (ctrl.actions.shootHeld && activePlayer.hasBall && !this.isShooting) {
+            this.isShooting = true;
+            this.shotCharge = 0;
+            this.shotReleased = false;
+        }
+        if (this.isShooting && !ctrl.actions.shootHeld && !this.shotReleased) {
+            this.shotReleased = true;
+            this._releaseShot(activePlayer, this.shotCharge);
+            this.isShooting = false;
+        }
+
+        // Shoot button for non-ball holders = jump/block
+        if (ctrl.actions.shoot && !activePlayer.hasBall) {
+            playerJump(activePlayer.model, 14);
+            this._tryBlock(activePlayer);
+        }
+
+        // Pass
+        if (ctrl.actions.pass && activePlayer.hasBall) {
+            this._pass(activePlayer);
+        }
+
+        // Switch player
+        if (ctrl.actions.switchPlayer) {
+            this._switchPlayer();
+        }
+
+        // Steal
+        if (ctrl.actions.steal && !activePlayer.hasBall) {
+            this._trySteal(activePlayer);
+        }
+    }
+
+    _processAIActions(dt) {
+        for (const p of this.players) {
+            if (p.isControlled) continue;
+
+            if (p.wantsShoot && p.hasBall) {
+                // AI shoots with variable quality
+                const quality = 0.3 + (p.stats.shooting / 100) * 0.5 + Math.random() * 0.2;
+                this._releaseShot(p, clamp(quality, 0.2, 0.95));
+                p.wantsShoot = false;
+            }
+
+            if (p.wantsPass && p.hasBall) {
+                if (p.aiPassTarget) {
+                    this._passTo(p, p.aiPassTarget);
+                }
+                p.wantsPass = false;
+                p.aiPassTarget = null;
+            }
+
+            if (p.wantsSteal) {
+                this._trySteal(p);
+                p.wantsSteal = false;
+            }
+        }
+    }
+
+    _releaseShot(player, charge) {
+        const gs = this.gameState;
+        const halfL = COURT.LENGTH / 2;
+        const hoopX = gs.attackDir * (halfL - COURT.BACKBOARD_OFFSET);
+        const hoopY = COURT.RIM_HEIGHT;
+
+        const dx = hoopX - player.x;
+        const dz = 0 - player.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+
+        // Sweet spot is 0.4-0.6 on the charge meter
+        const sweetDist = Math.abs(charge - 0.5);
+        const accuracy = Math.max(0, 1 - sweetDist * 3);
+
+        // Shot skill factor
+        const isThree = dist > COURT.THREE_PT;
+        const skillFactor = isThree
+            ? player.stats.three / 100
+            : player.stats.shooting / 100;
+
+        // Calculate shot quality (0-1)
+        const shotQuality = accuracy * 0.6 + skillFactor * 0.4;
+
+        // Trajectory
+        const arcHeight = 6 + dist * 0.15;
+        const flightTime = 0.8 + dist * 0.025;
+        const vx = dx / flightTime;
+        const vz = dz / flightTime;
+        const vy = (hoopY - player.model.userData.heightScale * 0.8 + arcHeight) / flightTime + 0.5 * 32 * flightTime / 2;
+
+        // Add inaccuracy based on shot quality
+        const missAmount = (1 - shotQuality) * 5;
+
+        this.ball.userData.isHeld = false;
+        this.ball.userData.holder = null;
+        this.ball.userData.isShot = true;
+        this.ball.userData.isFree = false;
+        this.ball.userData.velocity.set(
+            vx + (Math.random() - 0.5) * missAmount,
+            vy,
+            vz + (Math.random() - 0.5) * missAmount
+        );
+
+        player.hasBall = false;
+        this.ball.position.set(player.x, player.model.userData.heightScale * 0.9, player.z);
+
+        // Track shot distance for 2pt/3pt determination
+        this._lastShotDist = dist;
+        this._lastShooterTeam = player.team;
+
+        // Jump animation for shooter
+        playerJump(player.model, 10 + charge * 4);
+
+        // Update shot meter callback
+        if (this.onShotMeterCallback) {
+            this.onShotMeterCallback(charge, accuracy);
+        }
+    }
+
+    _pass(fromPlayer) {
+        // Find nearest teammate in facing direction
+        const teammates = this.players.filter(p => p.team === fromPlayer.team && p.id !== fromPlayer.id);
+        if (teammates.length === 0) return;
+
+        // Sort by distance weighted by facing direction
+        teammates.sort((a, b) => {
+            const da = dist2D(fromPlayer.x, fromPlayer.z, a.x, a.z);
+            const db = dist2D(fromPlayer.x, fromPlayer.z, b.x, b.z);
+            return da - db;
+        });
+
+        this._passTo(fromPlayer, teammates[0]);
+    }
+
+    _passTo(fromPlayer, toPlayer) {
+        const dx = toPlayer.x - fromPlayer.x;
+        const dz = toPlayer.z - fromPlayer.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const passSpeed = 25 + (fromPlayer.stats.passing / 100) * 15;
+
+        fromPlayer.hasBall = false;
+        this.ball.userData.isHeld = false;
+        this.ball.userData.holder = null;
+        this.ball.userData.isFree = true;
+        this.ball.userData.isShot = false;
+
+        this.ball.position.set(fromPlayer.x, 4, fromPlayer.z);
+        this.ball.userData.velocity.set(
+            (dx / dist) * passSpeed,
+            2,
+            (dz / dist) * passSpeed
+        );
+    }
+
+    _trySteal(defender) {
+        const opponents = this.players.filter(p => p.team !== defender.team && p.hasBall);
+        for (const opp of opponents) {
+            const d = dist2D(defender.x, defender.z, opp.x, opp.z);
+            if (d < 3) {
+                const stealChance = (defender.stats.defense / 100) * 0.15;
+                if (Math.random() < stealChance) {
+                    opp.hasBall = false;
+                    this._giveBall(defender);
+                    // Switch possession
+                    const gs = this.gameState;
+                    gs.possession = defender.team;
+                    gs.attackDir = defender.team === 'home' ? 1 : -1;
+                    gs.shotClock = 24;
+                }
+            }
+        }
+    }
+
+    _tryBlock(blocker) {
+        if (!this.ball.userData.isShot) return;
+        const d = dist2D(blocker.x, blocker.z, this.ball.position.x, this.ball.position.z);
+        if (d < 4 && this.ball.position.y < 12) {
+            const blockChance = (blocker.stats.defense / 100) * 0.2;
+            if (Math.random() < blockChance) {
+                // Block!
+                this.ball.userData.velocity.set(
+                    (Math.random() - 0.5) * 15,
+                    -5,
+                    (Math.random() - 0.5) * 15
+                );
+                this.ball.userData.isShot = false;
+                this.ball.userData.isFree = true;
+            }
+        }
+    }
+
+    _switchPlayer() {
+        const currentActive = this.players.find(p => p.isControlled);
+        if (!currentActive) return;
+
+        const homeTeamPlayers = this.players.filter(p => p.team === 'home');
+        const currentIdx = homeTeamPlayers.indexOf(currentActive);
+        const nextIdx = (currentIdx + 1) % homeTeamPlayers.length;
+
+        currentActive.isControlled = false;
+        currentActive.isHuman = false;
+        homeTeamPlayers[nextIdx].isControlled = true;
+        homeTeamPlayers[nextIdx].isHuman = true;
+    }
+
+    _checkBallPickup() {
+        const ballPos = this.ball.position;
+        if (ballPos.y > 4) return; // Ball too high
+
+        for (const p of this.players) {
+            const d = dist2D(p.x, p.z, ballPos.x, ballPos.z);
+            if (d < 2.5) {
+                this._giveBall(p);
+                // Update possession
+                const gs = this.gameState;
+                if (p.team !== gs.possession) {
+                    gs.possession = p.team;
+                    gs.attackDir = p.team === 'home' ? 1 : -1;
+                    gs.shotClock = 24;
+                }
+                break;
+            }
+        }
+    }
+
+    _movePlayers(dt) {
+        const halfL = COURT.LENGTH / 2 - 1;
+        const halfW = COURT.WIDTH / 2 - 1;
+
+        for (const p of this.players) {
+            p.x += p.moveX;
+            p.z += p.moveZ;
+
+            // Clamp to court
+            p.x = clamp(p.x, -halfL, halfL);
+            p.z = clamp(p.z, -halfW, halfW);
+
+            // Player collision (simple)
+            for (const other of this.players) {
+                if (other.id === p.id) continue;
+                const d = dist2D(p.x, p.z, other.x, other.z);
+                if (d < 1.5 && d > 0.01) {
+                    const push = (1.5 - d) / 2;
+                    const nx = (p.x - other.x) / d;
+                    const nz = (p.z - other.z) / d;
+                    p.x += nx * push;
+                    p.z += nz * push;
+                    other.x -= nx * push;
+                    other.z -= nz * push;
+                }
+            }
+
+            // Update model position
+            p.model.position.x = p.x;
+            p.model.position.z = p.z;
+
+            // Face direction of movement
+            if (Math.abs(p.moveX) > 0.01 || Math.abs(p.moveZ) > 0.01) {
+                const angle = Math.atan2(p.moveX, p.moveZ);
+                p.model.rotation.y = angle;
+            }
+
+            // Reset move
+            p.moveX = 0;
+            p.moveZ = 0;
+        }
+    }
+
+    _updateBallPosition() {
+        const data = this.ball.userData;
+        if (data.isHeld && data.holder) {
+            const h = data.holder;
+            const offset = h.model.userData.heightScale * 0.55;
+            // Ball in front of player at hand height
+            const angle = h.model.rotation.y;
+            this.ball.position.set(
+                h.x + Math.sin(angle) * 0.8,
+                offset + Math.sin(Date.now() * 0.008) * 0.3, // Dribble bounce
+                h.z + Math.cos(angle) * 0.8
+            );
+            // Update shadow
+            data.shadow.position.set(h.x, 0.02, h.z);
+        }
+    }
+
+    _updateModels(dt) {
+        for (const p of this.players) {
+            const speed = Math.sqrt(p.moveX ** 2 + p.moveZ ** 2) / dt;
+            animatePlayer(p.model, {
+                speed: speed,
+                hasBall: p.hasBall,
+                isShooting: this.isShooting && p.isControlled,
+                shootCharge: this.shotCharge,
+            }, dt);
+        }
+    }
+
+    _updateSelectionRings() {
+        for (const p of this.players) {
+            setPlayerSelected(p.model, p.isControlled);
+        }
+    }
+
+    _updateCamera(dt) {
+        // Follow the ball with smooth camera
+        const target = this.ball.position;
+        const controlledPlayer = this.players.find(p => p.isControlled);
+
+        // Camera position: elevated side view following the action
+        let targetX = target.x * 0.3;
+        let targetZ = 0;
+
+        if (controlledPlayer) {
+            targetX = (target.x + controlledPlayer.x) / 2 * 0.3;
+        }
+
+        const camX = this.camera.position.x + (targetX - this.camera.position.x) * 2 * dt;
+        const camY = 28 + Math.abs(target.x) * 0.1;
+        const camZ = 38;
+
+        this.camera.position.set(camX, camY, camZ);
+        this.camera.lookAt(targetX, 2, 0);
+    }
+
+    _handleScore(side) {
+        const gs = this.gameState;
+
+        // Use the tracked shooter team from _releaseShot
+        const scoringTeam = this._lastShooterTeam || gs.possession;
+
+        // Use last shot distance to determine 2 or 3 pointer
+        const points = this._lastShotDist > COURT.THREE_PT ? 3 : 2;
+        this._lastShotDist = 0;
+
+        if (scoringTeam === 'home') {
+            gs.homeScore += points;
+        } else {
+            gs.awayScore += points;
+        }
+
+        gs.lastScorer = scoringTeam;
+        gs.justScored = true;
+        gs.justScoredTimer = 2;
+
+        if (this.onScoreCallback) {
+            this.onScoreCallback(gs.homeScore, gs.awayScore, scoringTeam, points);
+        }
+    }
+
+    _shotClockViolation() {
+        const gs = this.gameState;
+        const newTeam = gs.possession === 'home' ? 'away' : 'home';
+        const newDir = newTeam === 'home' ? 1 : -1;
+        this._setupPossession(newTeam, newDir);
+    }
+
+    _endQuarter() {
+        const gs = this.gameState;
+
+        if (gs.quarter >= gs.maxQuarters) {
+            // Check for tie -> overtime
+            if (gs.homeScore === gs.awayScore) {
+                gs.maxQuarters++;
+                gs.clock = 150; // 2.5 min overtime
+                gs.quarter++;
+                gs.shotClock = 24;
+                const newDir = gs.quarter % 2 === 0 ? -1 : 1;
+                this._setupPossession('home', newDir);
+                if (this.onQuarterEndCallback) {
+                    this.onQuarterEndCallback(gs.quarter, true);
+                }
+            } else {
+                gs.isPlaying = false;
+                if (this.onGameOverCallback) {
+                    this.onGameOverCallback(gs.homeScore, gs.awayScore);
+                }
+            }
+        } else {
+            gs.quarter++;
+            gs.clock = gs.quarterTime;
+            gs.shotClock = 24;
+            // Alternate possession
+            const team = gs.quarter % 2 === 0 ? 'away' : 'home';
+            const dir = team === 'home' ? 1 : -1;
+            this._setupPossession(team, dir);
+
+            if (this.onQuarterEndCallback) {
+                this.onQuarterEndCallback(gs.quarter, false);
+            }
+        }
+    }
+
+    pause() {
+        this.isPaused = true;
+    }
+
+    resume() {
+        this.isPaused = false;
+    }
+
+    stop() {
+        this.isRunning = false;
+        this.controls.showTouchControls(false);
+    }
+
+    getActivePlayer() {
+        return this.players.find(p => p.isControlled);
+    }
+
+    getScores() {
+        if (!this.gameState) return { home: 0, away: 0 };
+        return { home: this.gameState.homeScore, away: this.gameState.awayScore };
+    }
+
+    renderIdle() {
+        // Render a spinning court view for menus
+        if (!this.scene.children.length) {
+            createCourt(this.scene);
+            createHoop(this.scene, 'left');
+            createHoop(this.scene, 'right');
+        }
+        const t = Date.now() * 0.0003;
+        this.camera.position.set(Math.cos(t) * 50, 25, Math.sin(t) * 50);
+        this.camera.lookAt(0, 3, 0);
+        this.renderer.render(this.scene, this.camera);
+    }
+}
