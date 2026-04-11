@@ -1,6 +1,8 @@
-// === GAME ENGINE - Core basketball game logic ===
+// === GAME ENGINE - Core basketball game orchestrator ===
 import * as THREE from 'three';
 import { COURT, dist2D, clamp, formatTime } from './utils.js';
+import { CONFIG } from './config.js';
+import { EventBus, EVENTS } from './events.js';
 import { createCourt } from './court.js';
 import { createHoop } from './hoop.js';
 import { createBall, updateBallPhysics, checkScore } from './ball.js';
@@ -11,32 +13,40 @@ import { AI } from './ai.js';
 export class GameEngine {
     constructor(canvas) {
         this.canvas = canvas;
-        this.scene = null;
-        this.camera = null;
-        this.renderer = null;
+        this.events = new EventBus();
         this.controls = new Controls();
         this.ai = new AI();
 
-        this.isRunning = false;
-        this.isPaused = false;
-        this.gameState = null;
-        this.players = [];      // game state player objects
-        this.playerModels = []; // Three.js models
+        // Rendering
+        this.scene = null;
+        this.camera = null;
+        this.renderer = null;
+
+        // Game objects
+        this.players = [];
         this.ball = null;
         this.hoops = [];
 
+        // Game state
+        this.isRunning = false;
+        this.isPaused = false;
+        this.gameState = null;
+
+        // Shot state
         this.shotCharge = 0;
         this.isShooting = false;
         this.shotReleased = false;
+        this._lastShotDist = 0;
+        this._lastShooterTeam = null;
 
+        // Legacy callback bridge — main.js can still set these, EventBus also works
         this.onScoreCallback = null;
         this.onClockCallback = null;
         this.onGameOverCallback = null;
         this.onQuarterEndCallback = null;
         this.onShotClockCallback = null;
         this.onShotMeterCallback = null;
-        this._lastShotDist = 0;
-        this._lastShooterTeam = null;
+        this.onShotFeedbackCallback = null;
 
         this._initThree();
     }
@@ -46,9 +56,9 @@ export class GameEngine {
         this.scene.background = new THREE.Color(0x0a0a1a);
         this.scene.fog = new THREE.Fog(0x0a0a1a, 60, 110);
 
-        this.camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 200);
-        this.camera.position.set(0, 16, 30);
-        this.camera.lookAt(0, 3, 0);
+        this.camera = new THREE.PerspectiveCamera(CONFIG.CAM_FOV, window.innerWidth / window.innerHeight, 0.1, 200);
+        this.camera.position.set(0, CONFIG.CAM_HEIGHT_BASE, CONFIG.CAM_DEPTH);
+        this.camera.lookAt(0, CONFIG.CAM_LOOK_Y, 0);
 
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.canvas,
@@ -74,34 +84,27 @@ export class GameEngine {
         this._clearScene();
 
         this.gameState = {
-            homeTeam: homeTeam,
-            awayTeam: awayTeam,
-            homeScore: 0,
-            awayScore: 0,
+            homeTeam, awayTeam,
+            homeScore: 0, awayScore: 0,
             quarter: 1,
-            maxQuarters: 4,
-            quarterTime: 300,    // 5 minutes per quarter (game seconds)
-            clock: 300,
-            shotClock: 24,
-            possession: 'home',  // 'home' or 'away'
-            attackDir: 1,        // 1 = attacking right hoop, -1 = attacking left
+            maxQuarters: CONFIG.QUARTERS,
+            quarterTime: CONFIG.QUARTER_LENGTH,
+            clock: CONFIG.QUARTER_LENGTH,
+            shotClock: CONFIG.SHOT_CLOCK,
+            possession: 'home',
+            attackDir: 1,
             isPlaying: true,
             lastScorer: null,
             offenseStrategy: strategy?.offense || 'balanced',
             defenseStrategy: strategy?.defense || 'man',
             pace: strategy?.pace || 'normal',
             inbound: true,
-            inboundTimer: 2,
+            inboundTimer: CONFIG.INBOUND_DELAY,
             justScored: false,
             justScoredTimer: 0,
-            // Foul tracking
-            homeFouls: 0,
-            awayFouls: 0,
-            homeQuarterFouls: 0,
-            awayQuarterFouls: 0,
-            // Backcourt tracking
+            homeFouls: 0, awayFouls: 0,
+            homeQuarterFouls: 0, awayQuarterFouls: 0,
             ballCrossedHalf: false,
-            // Fast break
             fastBreakTimer: 0,
         };
 
@@ -240,9 +243,9 @@ export class GameEngine {
     _setupPossession(team, attackDir) {
         this.gameState.possession = team;
         this.gameState.attackDir = attackDir;
-        this.gameState.shotClock = 24;
+        this.gameState.shotClock = CONFIG.SHOT_CLOCK;
         this.gameState.inbound = true;
-        this.gameState.inboundTimer = 1.5;
+        this.gameState.inboundTimer = CONFIG.INBOUND_DELAY;
         this.gameState.ballCrossedHalf = false;
 
         // Give ball to point guard of possessing team
@@ -410,7 +413,7 @@ export class GameEngine {
 
         // --- Shot charge ---
         if (this.isShooting) {
-            this.shotCharge += dt * 2.0; // Takes ~0.5s to fill
+            this.shotCharge += dt * CONFIG.SHOT_CHARGE_RATE;
             if (this.shotCharge > 1) this.shotCharge = 1;
         }
 
@@ -454,26 +457,27 @@ export class GameEngine {
         if (!activePlayer) return;
 
         // --- Stamina ---
-        if (!activePlayer.stamina && activePlayer.stamina !== 0) activePlayer.stamina = 100;
+        if (!activePlayer.stamina && activePlayer.stamina !== 0) activePlayer.stamina = CONFIG.STAMINA_MAX;
         const isSprinting = ctrl.actions.sprint && activePlayer.stamina > 5;
         if (isSprinting) {
-            activePlayer.stamina = Math.max(0, activePlayer.stamina - 25 * dt);
+            activePlayer.stamina = Math.max(0, activePlayer.stamina - CONFIG.STAMINA_DRAIN_SPRINT * dt);
         } else {
             const isMoving = Math.abs(ctrl.move.x) > 0.1 || Math.abs(ctrl.move.z) > 0.1;
-            activePlayer.stamina = Math.min(100, activePlayer.stamina + (isMoving ? 12 : 20) * dt);
+            activePlayer.stamina = Math.min(CONFIG.STAMINA_MAX,
+                activePlayer.stamina + (isMoving ? CONFIG.STAMINA_RECOVER_MOVING : CONFIG.STAMINA_RECOVER_IDLE) * dt);
         }
 
         // --- Movement ---
-        const baseSpeed = isSprinting ? 18 : 12;
-        const staminaMult = activePlayer.stamina < 20 ? 0.75 : 1.0;
-        const speedMult = (activePlayer.stats.speed / 75) * staminaMult;
+        const baseSpeed = isSprinting ? CONFIG.SPRINT_SPEED : CONFIG.BASE_SPEED;
+        const staminaMult = activePlayer.stamina < CONFIG.LOW_STAMINA_THRESHOLD ? CONFIG.LOW_STAMINA_PENALTY : 1.0;
+        const speedMult = (activePlayer.stats.speed / CONFIG.SPEED_STAT_DIVISOR) * staminaMult;
 
         // Defensive stance: slower forward, better lateral
         const onDefense = activePlayer.team !== this.gameState.possession;
         if (ctrl.actions.defStance && onDefense) {
             activePlayer.inDefStance = true;
-            activePlayer.moveX = ctrl.move.x * baseSpeed * 0.6 * speedMult * dt;
-            activePlayer.moveZ = ctrl.move.z * baseSpeed * 0.6 * speedMult * dt;
+            activePlayer.moveX = ctrl.move.x * baseSpeed * CONFIG.DEF_STANCE_SPEED_MULT * speedMult * dt;
+            activePlayer.moveZ = ctrl.move.z * baseSpeed * CONFIG.DEF_STANCE_SPEED_MULT * speedMult * dt;
         } else {
             activePlayer.inDefStance = false;
             activePlayer.moveX = ctrl.move.x * baseSpeed * speedMult * dt;
@@ -482,8 +486,8 @@ export class GameEngine {
 
         // Crossover speed burst
         if (activePlayer._crossoverTimer > 0) {
-            activePlayer.moveX *= 1.4;
-            activePlayer.moveZ *= 1.4;
+            activePlayer.moveX *= CONFIG.CROSSOVER_SPEED_MULT;
+            activePlayer.moveZ *= CONFIG.CROSSOVER_SPEED_MULT;
             activePlayer._crossoverTimer -= dt;
         }
 
@@ -494,9 +498,9 @@ export class GameEngine {
 
         // --- Crossover / dribble move ---
         if (ctrl.actions.crossover && activePlayer.hasBall && !activePlayer._crossoverCooldown) {
-            activePlayer._crossoverTimer = 0.3;  // speed burst duration
+            activePlayer._crossoverTimer = CONFIG.CROSSOVER_DURATION;
             activePlayer._crossoverCooldown = true;
-            setTimeout(() => { activePlayer._crossoverCooldown = false; }, 1200);
+            setTimeout(() => { activePlayer._crossoverCooldown = false; }, CONFIG.CROSSOVER_COOLDOWN);
         }
 
         // --- Shoot (hold to charge, release to fire) ---
@@ -507,8 +511,8 @@ export class GameEngine {
         }
         if (this.isShooting && ctrl.actions.shootReleased && !this.shotReleased) {
             this.shotReleased = true;
-            // Pump fake: if released very quickly (< 0.12s), fake the shot
-            if (ctrl._shootPressTime < 0.12 && ctrl._shootPressTime > 0) {
+            // Pump fake: if released very quickly, fake the shot
+            if (ctrl._shootPressTime < CONFIG.PUMP_FAKE_THRESHOLD && ctrl._shootPressTime > 0) {
                 this.isShooting = false;
                 this._pumpFake(activePlayer);
             } else {
@@ -544,15 +548,14 @@ export class GameEngine {
     }
 
     _pumpFake(player) {
-        // Fake shot animation — nearby defenders may bite
-        playerJump(player.model, 3); // tiny hop
+        playerJump(player.model, 3);
         const defenders = this.players.filter(p => p.team !== player.team);
         for (const def of defenders) {
             const d = dist2D(player.x, player.z, def.x, def.z);
             if (d < 5) {
-                const biteChance = 0.35 - (def.stats.defense / 1000);
+                const biteChance = CONFIG.PUMP_FAKE_BITE_CHANCE - (def.stats.defense / 1000);
                 if (Math.random() < biteChance) {
-                    playerJump(def.model, 10); // defender bites, jumps
+                    playerJump(def.model, 10);
                 }
             }
         }
@@ -603,7 +606,7 @@ export class GameEngine {
         const dx = t.x - fromPlayer.x;
         const dz = t.z - fromPlayer.z;
         const dist = Math.sqrt(dx * dx + dz * dz) || 1;
-        const passSpeed = 15;
+        const lobSpeed = CONFIG.LOB_PASS_SPEED;
 
         fromPlayer.hasBall = false;
         this.ball.userData.isHeld = false;
@@ -614,13 +617,12 @@ export class GameEngine {
 
         this.ball.position.set(fromPlayer.x, 5, fromPlayer.z);
         this.ball.userData.velocity.set(
-            (dx / dist) * passSpeed,
-            12,  // high lob arc
-            (dz / dist) * passSpeed
+            (dx / dist) * lobSpeed,
+            CONFIG.LOB_PASS_ARC,
+            (dz / dist) * lobSpeed
         );
 
-        // If target is close to hoop, they jump for alley-oop
-        if (target.dist < 10) {
+        if (target.dist < CONFIG.ALLEY_OOP_RANGE) {
             setTimeout(() => playerJump(t.model, 14), 300);
         }
     }
@@ -662,8 +664,9 @@ export class GameEngine {
         const dist = Math.sqrt(dx * dx + dz * dz);
 
         // --- Shot type based on distance ---
-        const isLayup = dist < 6;
-        const isDunk = dist < 4 && player.stats.speed > 65 && (player.stats.rebounding > 60 || player.stats.shooting > 70);
+        const isLayup = dist < CONFIG.LAYUP_RANGE;
+        const isDunk = dist < CONFIG.DUNK_RANGE && player.stats.speed > CONFIG.DUNK_MIN_SPEED
+                       && (player.stats.rebounding > 60 || player.stats.shooting > 70);
         const isThree = dist > COURT.THREE_PT;
         const isMidRange = !isLayup && !isThree;
 
@@ -675,11 +678,8 @@ export class GameEngine {
             ? player.stats.three / 100
             : player.stats.shooting / 100;
 
-        // Layups and dunks are much more accurate
-        const typeBonus = isDunk ? 0.35 : isLayup ? 0.20 : 0;
-
-        // Distance penalty only on long shots
-        const distPenalty = isLayup ? 0 : Math.max(0, (dist - 15) * 0.008);
+        const typeBonus = isDunk ? CONFIG.DUNK_BONUS : isLayup ? CONFIG.LAYUP_BONUS : 0;
+        const distPenalty = isLayup ? 0 : Math.max(0, (dist - CONFIG.DISTANCE_PENALTY_START) * CONFIG.DISTANCE_PENALTY_RATE);
 
         // Defender contest
         const defenders = this.players.filter(p => p.team !== player.team);
@@ -688,13 +688,12 @@ export class GameEngine {
         for (const d of defenders) {
             const defDist = dist2D(player.x, player.z, d.x, d.z);
             if (defDist < closestDefDist) closestDefDist = defDist;
-            if (defDist < 3) contested = Math.max(contested, 1 - defDist / 3);
+            if (defDist < CONFIG.CONTEST_RADIUS) contested = Math.max(contested, 1 - defDist / CONFIG.CONTEST_RADIUS);
         }
-        // Dunks are harder to contest
-        const contestPenalty = isDunk ? contested * 0.05 : contested * 0.12;
+        const contestPenalty = isDunk ? contested * CONFIG.CONTEST_PENALTY_DUNK : contested * CONFIG.CONTEST_PENALTY_NORMAL;
 
         const finalQuality = clamp(
-            timing * 0.40 + skillFactor * 0.35 + typeBonus + 0.15 - distPenalty - contestPenalty,
+            timing * CONFIG.TIMING_WEIGHT + skillFactor * CONFIG.SKILL_WEIGHT + typeBonus + CONFIG.BASE_ACCURACY - distPenalty - contestPenalty,
             0.05, 1
         );
 
@@ -703,30 +702,27 @@ export class GameEngine {
         let arcHeight, flightTime, vx, vz, vy, missAmount;
 
         if (isDunk) {
-            // Dunk: fast, flat, high jump
-            flightTime = 0.35;
+            flightTime = CONFIG.DUNK_FLIGHT_TIME;
             arcHeight = 2;
             vx = dx / flightTime;
             vz = dz / flightTime;
             vy = (hoopY + 1 - releaseH) / flightTime + 8;
-            missAmount = (1 - finalQuality) * 0.8; // Dunks rarely miss
+            missAmount = (1 - finalQuality) * CONFIG.DUNK_MISS;
         } else if (isLayup) {
-            // Layup: quick soft arc
-            flightTime = 0.5;
+            flightTime = CONFIG.LAYUP_FLIGHT_TIME;
             arcHeight = 3;
             vx = dx / flightTime;
             vz = dz / flightTime;
             vy = (hoopY - releaseH + 2) / flightTime + 5;
-            missAmount = (1 - finalQuality) * 1.5;
+            missAmount = (1 - finalQuality) * CONFIG.LAYUP_MISS;
         } else {
-            // Jump shot
             arcHeight = 4 + dist * 0.18;
-            flightTime = 0.7 + dist * 0.022;
+            flightTime = CONFIG.JUMPSHOT_BASE_FLIGHT + dist * CONFIG.JUMPSHOT_FLIGHT_PER_FT;
             vx = dx / flightTime;
             vz = dz / flightTime;
             vy = (hoopY - releaseH + 0.5 * 32 * (flightTime * flightTime / 4)) / (flightTime / 2)
                        + arcHeight / flightTime;
-            missAmount = (1 - finalQuality) * 3.0;
+            missAmount = (1 - finalQuality) * CONFIG.JUMPSHOT_MISS;
         }
 
         this.ball.userData.isHeld = false;
@@ -746,15 +742,17 @@ export class GameEngine {
         this._lastShotDist = dist;
         this._lastShooterTeam = player.team;
 
-        // Jump power varies by shot type
-        const jumpPower = isDunk ? 16 : isLayup ? 8 : (10 + charge * 4);
+        const jumpPower = isDunk ? CONFIG.DUNK_JUMP : isLayup ? CONFIG.LAYUP_JUMP
+            : (CONFIG.JUMPSHOT_JUMP_BASE + charge * CONFIG.JUMPSHOT_JUMP_PER_CHARGE);
         playerJump(player.model, jumpPower);
 
-        // --- Shot feedback ---
-        let shotTypeStr = isDunk ? 'DUNK' : isLayup ? 'LAYUP' : isThree ? '3PT' : 'MID-RANGE';
-        let timingStr = timing > 0.85 ? 'Perfect' : timing > 0.6 ? 'Good' : timing > 0.35 ? 'Late' : 'Bad';
-        let contestStr = closestDefDist > 6 ? 'Wide Open' : closestDefDist > 4 ? 'Open' :
-                         closestDefDist > 2 ? 'Contested' : 'Smothered';
+        // --- Shot feedback (emitted via both EventBus and legacy callback) ---
+        const shotTypeStr = isDunk ? 'DUNK' : isLayup ? 'LAYUP' : isThree ? '3PT' : 'MID-RANGE';
+        const timingStr = timing > 0.85 ? 'Perfect' : timing > 0.6 ? 'Good' : timing > 0.35 ? 'Late' : 'Bad';
+        const contestStr = closestDefDist > 6 ? 'Wide Open' : closestDefDist > 4 ? 'Open' :
+                           closestDefDist > 2 ? 'Contested' : 'Smothered';
+        const feedback = { type: shotTypeStr, timing: timingStr, contest: contestStr, quality: finalQuality };
+        this.events.emit(EVENTS.SHOT_FEEDBACK, feedback);
         if (this.onShotFeedbackCallback) {
             this.onShotFeedbackCallback(shotTypeStr, timingStr, contestStr, finalQuality);
         }
@@ -784,7 +782,7 @@ export class GameEngine {
         const dx = toPlayer.x - fromPlayer.x;
         const dz = toPlayer.z - fromPlayer.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
-        const passSpeed = 20 + (fromPlayer.stats.passing / 100) * 20; // 20-40 speed
+        const passSpeed = CONFIG.PASS_SPEED_MIN + (fromPlayer.stats.passing / 100) * (CONFIG.PASS_SPEED_MAX - CONFIG.PASS_SPEED_MIN);
 
         // Check if a defender is in the passing lane (can intercept)
         const defenders = this.players.filter(p => p.team !== fromPlayer.team);
@@ -798,9 +796,8 @@ export class GameEngine {
             const closestZ = fromPlayer.z + dz * t;
             const dToDef = dist2D(def.x, def.z, closestX, closestZ);
 
-            if (dToDef < 1.5) {
-                // Defender is in the lane - chance of interception based on their defense stat
-                const interceptChance = (def.stats.defense / 100) * 0.25 * (1 - fromPlayer.stats.passing / 150);
+            if (dToDef < CONFIG.INTERCEPT_LANE_RADIUS) {
+                const interceptChance = (def.stats.defense / 100) * CONFIG.INTERCEPT_CHANCE * (1 - fromPlayer.stats.passing / 150);
                 if (Math.random() < interceptChance) {
                     intercepted = true;
                     fromPlayer.hasBall = false;
@@ -823,7 +820,7 @@ export class GameEngine {
             this.ball.userData.isShot = false;
 
             // Add slight inaccuracy based on passing stat (lower stat = more off-target)
-            const passError = (1 - fromPlayer.stats.passing / 100) * 1.5;
+            const passError = (1 - fromPlayer.stats.passing / 100) * CONFIG.PASS_ERROR_FACTOR;
 
             this.ball.position.set(fromPlayer.x, 4, fromPlayer.z);
             this.ball.userData.velocity.set(
@@ -838,8 +835,8 @@ export class GameEngine {
         const opponents = this.players.filter(p => p.team !== defender.team && p.hasBall);
         for (const opp of opponents) {
             const d = dist2D(defender.x, defender.z, opp.x, opp.z);
-            if (d < 1.8) { // Tight radius - must be close to steal
-                const stealChance = (defender.stats.defense / 100) * 0.08;
+            if (d < CONFIG.STEAL_RANGE) {
+                const stealChance = (defender.stats.defense / 100) * CONFIG.STEAL_CHANCE;
                 if (Math.random() < stealChance) {
                     opp.hasBall = false;
                     this._giveBall(defender);
@@ -847,10 +844,11 @@ export class GameEngine {
                     const gs = this.gameState;
                     gs.possession = defender.team;
                     gs.attackDir = defender.team === 'home' ? 1 : -1;
-                    gs.shotClock = 24;
+                    gs.shotClock = CONFIG.SHOT_CLOCK;
                     gs.ballCrossedHalf = false;
-                    gs.fastBreakTimer = 4; // trigger fast break
-                } else if (Math.random() < 0.15) {
+                    gs.fastBreakTimer = CONFIG.FAST_BREAK_DURATION;
+                    this.events.emit(EVENTS.STEAL, { defender, from: opp });
+                } else if (Math.random() < CONFIG.STEAL_FOUL_CHANCE) {
                     // Failed steal attempt = reaching foul
                     this._callFoul(defender);
                 }
@@ -863,8 +861,8 @@ export class GameEngine {
         const d = dist2D(blocker.x, blocker.z, this.ball.position.x, this.ball.position.z);
         // Must be close and ball must be in reachable height
         const heightDiff = Math.abs(this.ball.position.y - (blocker.model.userData.heightScale + (blocker.model.userData.baseY || 0)));
-        if (d < 2.5 && this.ball.position.y < 12 && heightDiff < 4) {
-            const blockChance = (blocker.stats.defense / 100) * 0.15;
+        if (d < CONFIG.BLOCK_RANGE && this.ball.position.y < 12 && heightDiff < CONFIG.BLOCK_HEIGHT_RANGE) {
+            const blockChance = (blocker.stats.defense / 100) * CONFIG.BLOCK_CHANCE;
             if (Math.random() < blockChance) {
                 this.ball.userData.velocity.set(
                     (Math.random() - 0.5) * 15,
@@ -890,8 +888,8 @@ export class GameEngine {
         // In bonus (5+ team fouls in quarter): give ball and reset shot clock
         // For simplicity, fouls just reset possession with fresh shot clock
         const fouledTeam = foulingPlayer.team === 'home' ? 'away' : 'home';
-        gs.shotClock = 24;
-        // Give ball to the fouled team's PG
+        gs.shotClock = CONFIG.SHOT_CLOCK;
+        this.events.emit(EVENTS.FOUL, { player: foulingPlayer, team: foulingPlayer.team });
         const pg = this.players.find(p => p.team === fouledTeam && p.position === 'PG');
         if (pg) this._giveBall(pg);
     }
@@ -919,13 +917,12 @@ export class GameEngine {
 
     _checkBallPickup() {
         const ballPos = this.ball.position;
-        if (ballPos.y > 4) return; // Ball too high
+        if (ballPos.y > CONFIG.BALL_TOO_HIGH) return;
 
-        // Sort players by distance, weighted by rebounding stat (higher rebound = bigger pickup radius)
         const candidates = this.players.map(p => {
             const d = dist2D(p.x, p.z, ballPos.x, ballPos.z);
-            const rebBonus = (p.stats.rebounding || 60) / 100; // 0.3-0.99
-            const effectiveRange = 1.5 + rebBonus * 1.5; // 1.8 to 3.0 range
+            const rebBonus = (p.stats.rebounding || 60) / 100;
+            const effectiveRange = CONFIG.PICKUP_BASE_RANGE + rebBonus * CONFIG.PICKUP_REBOUND_BONUS;
             return { player: p, dist: d, range: effectiveRange };
         }).filter(c => c.dist < c.range).sort((a, b) => {
             // Within range, higher rebounding stat wins ties
@@ -944,18 +941,17 @@ export class GameEngine {
                 // Defensive rebound / turnover: full 24-second shot clock
                 gs.possession = p.team;
                 gs.attackDir = p.team === 'home' ? 1 : -1;
-                gs.shotClock = 24;
+                gs.shotClock = CONFIG.SHOT_CLOCK;
                 gs.ballCrossedHalf = false;
             } else {
-                // Offensive rebound: 14-second shot clock reset (NBA rule)
-                gs.shotClock = Math.max(gs.shotClock, 14);
+                gs.shotClock = Math.max(gs.shotClock, CONFIG.SHOT_CLOCK_OFFENSIVE_REB);
             }
         }
     }
 
     _movePlayers(dt) {
-        const halfL = COURT.LENGTH / 2 - 1;
-        const halfW = COURT.WIDTH / 2 - 1;
+        const halfL = COURT.LENGTH / 2 - CONFIG.PLAYER_BOUNDARY_MARGIN;
+        const halfW = COURT.WIDTH / 2 - CONFIG.PLAYER_BOUNDARY_MARGIN;
 
         for (const p of this.players) {
             p.x += p.moveX;
@@ -969,8 +965,8 @@ export class GameEngine {
             for (const other of this.players) {
                 if (other.id === p.id) continue;
                 const d = dist2D(p.x, p.z, other.x, other.z);
-                if (d < 1.5 && d > 0.01) {
-                    const push = (1.5 - d) / 2;
+                if (d < CONFIG.PLAYER_COLLISION_RADIUS && d > 0.01) {
+                    const push = (CONFIG.PLAYER_COLLISION_RADIUS - d) / 2;
                     const nx = (p.x - other.x) / d;
                     const nz = (p.z - other.z) / d;
                     p.x += nx * push;
@@ -979,9 +975,9 @@ export class GameEngine {
                     other.z -= nz * push;
 
                     // Passive strip: ball handler runs into a defender
-                    if (p.hasBall && other.team !== p.team && d < 1.2) {
+                    if (p.hasBall && other.team !== p.team && d < CONFIG.PASSIVE_STRIP_RANGE) {
                         const inDefStance = other.inDefStance;
-                        const stripChance = (other.stats.defense / 100) * (inDefStance ? 0.04 : 0.015);
+                        const stripChance = (other.stats.defense / 100) * (inDefStance ? CONFIG.PASSIVE_STRIP_DEF_STANCE : CONFIG.PASSIVE_STRIP_CHANCE);
                         if (Math.random() < stripChance) {
                             p.hasBall = false;
                             this.ball.userData.isHeld = false;
@@ -1068,16 +1064,15 @@ export class GameEngine {
             : 0;
 
         // Camera sits on the sideline (positive Z), looking across the court
-        const camHeight = 16 + Math.abs(focusX) * 0.04;  // slight rise at ends
-        const camDepth = 30;  // distance from center along Z axis
+        const camHeight = CONFIG.CAM_HEIGHT_BASE + Math.abs(focusX) * CONFIG.CAM_HEIGHT_PER_X;
+        const camDepth = CONFIG.CAM_DEPTH;
 
-        // Target camera position
-        const goalX = focusX * 0.75;  // pan with action but don't go 1:1
+        const goalX = focusX * CONFIG.CAM_PAN_FACTOR;
         const goalY = camHeight;
         const goalZ = camDepth;
 
         // Smooth follow (higher = snappier)
-        const smooth = 3.0 * dt;
+        const smooth = CONFIG.CAM_SMOOTH * dt;
         const cx = this.camera.position.x + (goalX - this.camera.position.x) * smooth;
         const cy = this.camera.position.y + (goalY - this.camera.position.y) * smooth;
         const cz = this.camera.position.z + (goalZ - this.camera.position.z) * smooth;
@@ -1086,7 +1081,7 @@ export class GameEngine {
 
         // Look at the action, slightly above the floor
         const lookX = focusX * 0.7;
-        const lookY = 3;
+        const lookY = CONFIG.CAM_LOOK_Y;
         const lookZ = focusZ * 0.3;
         this.camera.lookAt(lookX, lookY, lookZ);
     }
@@ -1122,10 +1117,12 @@ export class GameEngine {
 
         gs.lastScorer = scoringTeam;
         gs.justScored = true;
-        gs.justScoredTimer = 2;
-        gs.ballCrossedHalf = false; // Reset backcourt tracking
+        gs.justScoredTimer = CONFIG.SCORE_CELEBRATION;
+        gs.ballCrossedHalf = false;
         this.controls.vibrateScore();
 
+        const scoreData = { homeScore: gs.homeScore, awayScore: gs.awayScore, team: scoringTeam, points };
+        this.events.emit(EVENTS.SCORE, scoreData);
         if (this.onScoreCallback) {
             this.onScoreCallback(gs.homeScore, gs.awayScore, scoringTeam, points);
         }
@@ -1186,8 +1183,8 @@ export class GameEngine {
 
         // Backcourt violation: crossed halfcourt then went back
         if (gs.ballCrossedHalf) {
-            const inBackcourt = (dir === 1 && holder.x < halfCourt - 1) ||
-                                (dir === -1 && holder.x > halfCourt + 1);
+            const inBackcourt = (dir === 1 && holder.x < halfCourt - CONFIG.BACKCOURT_TOLERANCE) ||
+                                (dir === -1 && holder.x > halfCourt + CONFIG.BACKCOURT_TOLERANCE);
             if (inBackcourt) {
                 // Turnover
                 const otherTeam = gs.possession === 'home' ? 'away' : 'home';
@@ -1207,9 +1204,9 @@ export class GameEngine {
             // Check for tie -> overtime
             if (gs.homeScore === gs.awayScore) {
                 gs.maxQuarters++;
-                gs.clock = 150; // 2.5 min overtime
+                gs.clock = CONFIG.OVERTIME_LENGTH;
                 gs.quarter++;
-                gs.shotClock = 24;
+                gs.shotClock = CONFIG.SHOT_CLOCK;
                 // Alternate OT possession: team that didn't start previous period
                 const otTeam = gs.quarter % 2 === 0 ? 'away' : 'home';
                 const otDir = otTeam === 'home' ? 1 : -1;
@@ -1226,7 +1223,7 @@ export class GameEngine {
         } else {
             gs.quarter++;
             gs.clock = gs.quarterTime;
-            gs.shotClock = 24;
+            gs.shotClock = CONFIG.SHOT_CLOCK;
             // Alternate possession each quarter
             const team = gs.quarter % 2 === 0 ? 'away' : 'home';
             const dir = team === 'home' ? 1 : -1;
