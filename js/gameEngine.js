@@ -999,14 +999,32 @@ export class GameEngine {
             p.model.position.x = p.x;
             p.model.position.z = p.z;
 
-            // Face direction of movement
+            // Face direction: smooth rotation toward movement direction
             if (Math.abs(p.moveX) > 0.01 || Math.abs(p.moveZ) > 0.01) {
-                const angle = Math.atan2(p.moveX, p.moveZ);
-                p.model.rotation.y = angle;
-                // Save speed before reset so animation can use it
+                const targetAngle = Math.atan2(p.moveX, p.moveZ);
+                p._targetFacing = targetAngle;
                 p.lastSpeed = Math.sqrt(p.moveX * p.moveX + p.moveZ * p.moveZ) / dt;
             } else {
                 p.lastSpeed = 0;
+                // Idle: face toward the ball (makes players look engaged)
+                const bx = this.ball.position.x - p.x;
+                const bz = this.ball.position.z - p.z;
+                if (Math.abs(bx) > 1 || Math.abs(bz) > 1) {
+                    p._targetFacing = Math.atan2(bx, bz);
+                }
+            }
+
+            // Smooth rotation lerp (avoids instant snapping)
+            if (p._targetFacing !== undefined) {
+                let current = p.model.rotation.y;
+                let target = p._targetFacing;
+                // Handle angle wrapping (-π to π)
+                let diff = target - current;
+                while (diff > Math.PI) diff -= Math.PI * 2;
+                while (diff < -Math.PI) diff += Math.PI * 2;
+                // Fast turn when running, slower when idle
+                const turnSpeed = p.lastSpeed > 1 ? 12 : 5;
+                p.model.rotation.y += diff * Math.min(1, turnSpeed * dt);
             }
 
             // Reset move

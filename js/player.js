@@ -343,42 +343,42 @@ export function animatePlayer(model, state, dt) {
     // --- RUNNING ---
     if (isRunning) {
         const freq = 10 * Math.min(speed / 10, 1.5);
-        const amp = 0.75 * Math.min(speed / 8, 1.0); // big visible strides
+        const amp = 0.8 * Math.min(speed / 7, 1.0);
         const t = d.animTime * freq;
 
-        // Hip joints swing forward/back (rotation around X axis)
-        // Positive rotation.x = thigh swings forward (+Z direction)
+        // Hip joints swing forward/back (rotation.x = stride direction)
         const hipSwing = Math.sin(t) * amp;
         lL.hipJoint.rotation.x = hipSwing;
         lR.hipJoint.rotation.x = -hipSwing;
 
-        // Knees bend when leg is behind (back-swing) - visible knee bend
-        const lKnee = Math.max(0, -Math.sin(t)) * amp * 1.6;
-        const rKnee = Math.max(0, Math.sin(t)) * amp * 1.6;
+        // Knees bend on back-swing (visible knee lift)
+        const lKnee = Math.max(0, -Math.sin(t)) * amp * 1.8;
+        const rKnee = Math.max(0, Math.sin(t)) * amp * 1.8;
         lL.kneeJoint.rotation.x = lKnee;
         lR.kneeJoint.rotation.x = rKnee;
 
-        // Ankles counter-rotate to keep feet roughly flat on ground
+        // Ankles counter-rotate to keep feet flat
         lL.ankleJoint.rotation.x = -hipSwing * 0.4 - lKnee * 0.35;
         lR.ankleJoint.rotation.x = hipSwing * 0.4 - rKnee * 0.35;
 
-        // Arms swing opposite to legs (pumping motion)
+        // Arms swing opposite to legs
         if (!isDribbling && !isShooting) {
-            aL.shoulderJoint.rotation.x = -hipSwing * 1.0;
-            aR.shoulderJoint.rotation.x = hipSwing * 1.0;
-            // Elbows bend when arm swings back — visible elbow pump
-            aL.elbowJoint.rotation.x = 0.3 + Math.max(0, hipSwing) * 0.9;
-            aR.elbowJoint.rotation.x = 0.3 + Math.max(0, -hipSwing) * 0.9;
-            // Reset side rotation
+            aL.shoulderJoint.rotation.x = -hipSwing * 1.1;
+            aR.shoulderJoint.rotation.x = hipSwing * 1.1;
+            aL.elbowJoint.rotation.x = 0.4 + Math.max(0, hipSwing) * 1.0;
+            aR.elbowJoint.rotation.x = 0.4 + Math.max(0, -hipSwing) * 1.0;
             aL.shoulderJoint.rotation.z = 0;
             aR.shoulderJoint.rotation.z = 0;
         }
 
-        // Body bob (visible bounce as they run)
+        // Torso twist (shoulders counter-rotate to hips) — adds realism
+        d.hipGroup.rotation.y = Math.sin(t) * amp * 0.12;
+
+        // Body bob
         model.position.y = d.baseY + Math.abs(Math.sin(t)) * 0.12;
 
         // Lean forward while running
-        d.hipGroup.rotation.x = 0.08;
+        d.hipGroup.rotation.x = 0.1;
     } else {
         // --- IDLE ---
         const breath = Math.sin(d.animTime * 2);
@@ -402,6 +402,7 @@ export function animatePlayer(model, state, dt) {
 
         model.position.y = d.baseY + breath * 0.02;
         d.hipGroup.rotation.x = 0.03;
+        d.hipGroup.rotation.y = 0; // reset torso twist
     }
 
     // --- DRIBBLING ---
