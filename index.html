@@ -631,6 +631,7 @@ canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed;
 
 
 
+
     <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
     <script>
     (function() {
@@ -1695,174 +1696,284 @@ function checkScore(ball, hoops) {
 }
 
 // ========== PLAYER ==========
-// === 3D PROCEDURAL PLAYER MODEL ===
+// === 3D PROCEDURAL PLAYER MODEL (Articulated Skeleton) ===
 
 const SKIN_TONES = [0xf5d6b8, 0xd4a574, 0xc68642, 0x8d5524, 0x6b3a24, 0x4a2511];
+const SHOE_COLORS = [0xeeeeee, 0x111111, 0xcc2222, 0x2244bb, 0xffcc00];
 
 function createPlayerModel(playerData, teamColor1, teamColor2) {
     const group = new THREE.Group();
 
-    // Scale based on height (inches -> game units)
-    const baseHeight = 6.0; // 6 feet = base
+    const baseHeight = 6.0;
     const heightScale = (playerData.height / 72) * baseHeight;
-    const bulkScale = 0.85 + (playerData.position === 'C' ? 0.25 : playerData.position === 'PF' ? 0.15 : 0);
+    const bulk = playerData.position === 'C' ? 1.15 : playerData.position === 'PF' ? 1.05 : 0.9;
 
     const skinColor = SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)];
-    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.7 });
-    const jerseyMat = new THREE.MeshStandardMaterial({ color: teamColor1, roughness: 0.6 });
-    const shortsMat = new THREE.MeshStandardMaterial({ color: teamColor2 || teamColor1, roughness: 0.6 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.5 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+    const shoeColor = SHOE_COLORS[Math.floor(Math.random() * SHOE_COLORS.length)];
+    const skinMat  = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.65 });
+    const jerseyMat = new THREE.MeshStandardMaterial({ color: teamColor1, roughness: 0.55 });
+    const shortsMat = new THREE.MeshStandardMaterial({ color: teamColor2 || teamColor1, roughness: 0.55 });
+    const shoeMat  = new THREE.MeshStandardMaterial({ color: shoeColor, roughness: 0.45 });
+    const sockMat  = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.7 });
+    const hairMat  = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+    const jointMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.7 }); // elbow/knee
 
-    // Body proportions
-    const torsoH = heightScale * 0.3;
-    const torsoW = bulkScale * 0.8;
-    const torsoD = bulkScale * 0.45;
-    const legH = heightScale * 0.35;
-    const armH = heightScale * 0.28;
-    const headR = 0.4;
-    const limbW = 0.15 * bulkScale;
+    // Proportions
+    const torsoH = heightScale * 0.28;
+    const torsoW = bulk * 0.75;
+    const torsoD = bulk * 0.4;
+    const thighLen = heightScale * 0.22;
+    const shinLen  = heightScale * 0.21;
+    const upperArmLen = heightScale * 0.16;
+    const forearmLen  = heightScale * 0.15;
+    const headR = 0.38;
+    const limbR = 0.1 * bulk;
+    const hipY = thighLen + shinLen + 0.25; // hip joint height above ground
+    const shoulderY = torsoH * 0.9;
 
-    // --- Torso (Jersey) ---
+    // === ROOT PIVOT (at ground level, center of player) ===
+    // Everything hangs from the hip group
+    const hipGroup = new THREE.Group();
+    hipGroup.position.y = hipY;
+    group.add(hipGroup);
+
+    // === TORSO ===
     const torsoGeo = new THREE.BoxGeometry(torsoW, torsoH, torsoD);
+    torsoGeo.translate(0, torsoH / 2, 0); // pivot at bottom (waist)
     const torso = new THREE.Mesh(torsoGeo, jerseyMat);
-    torso.position.y = legH + torsoH / 2;
     torso.castShadow = true;
-    group.add(torso);
+    hipGroup.add(torso);
 
-    // Jersey number
-    const numberCanvas = createNumberTexture(playerData.number, teamColor2 || '#ffffff');
-    const numberTex = new THREE.CanvasTexture(numberCanvas);
-    const numberMat = new THREE.MeshBasicMaterial({ map: numberTex, transparent: true });
-    const numberGeo = new THREE.PlaneGeometry(torsoW * 0.7, torsoH * 0.5);
-    const numberMesh = new THREE.Mesh(numberGeo, numberMat);
-    numberMesh.position.set(0, legH + torsoH / 2 + 0.05, torsoD / 2 + 0.01);
-    group.add(numberMesh);
-    // Back number
-    const numberBack = new THREE.Mesh(numberGeo, numberMat);
-    numberBack.position.set(0, legH + torsoH / 2 + 0.05, -torsoD / 2 - 0.01);
-    numberBack.rotation.y = Math.PI;
-    group.add(numberBack);
+    // Shoulders (slight widening at top of torso)
+    const shoulderGeo = new THREE.BoxGeometry(torsoW * 1.15, torsoH * 0.15, torsoD * 1.05);
+    const shoulders = new THREE.Mesh(shoulderGeo, jerseyMat);
+    shoulders.position.y = torsoH * 0.92;
+    hipGroup.add(shoulders);
 
-    // --- Head ---
-    const headGeo = new THREE.SphereGeometry(headR, 12, 10);
+    // Jersey number (front)
+    const numCanvas = createNumberTexture(playerData.number, teamColor2 || '#ffffff');
+    const numTex = new THREE.CanvasTexture(numCanvas);
+    const numMat = new THREE.MeshBasicMaterial({ map: numTex, transparent: true });
+    const numGeo = new THREE.PlaneGeometry(torsoW * 0.65, torsoH * 0.45);
+    const numFront = new THREE.Mesh(numGeo, numMat);
+    numFront.position.set(0, torsoH * 0.55, torsoD / 2 + 0.01);
+    hipGroup.add(numFront);
+    const numBack = new THREE.Mesh(numGeo, numMat);
+    numBack.position.set(0, torsoH * 0.55, -torsoD / 2 - 0.01);
+    numBack.rotation.y = Math.PI;
+    hipGroup.add(numBack);
+
+    // === NECK + HEAD ===
+    const neckGeo = new THREE.CylinderGeometry(0.1, 0.12, 0.2, 8);
+    const neck = new THREE.Mesh(neckGeo, skinMat);
+    neck.position.y = torsoH + 0.1;
+    hipGroup.add(neck);
+
+    const headGeo = new THREE.SphereGeometry(headR, 14, 12);
     const head = new THREE.Mesh(headGeo, skinMat);
-    head.position.y = legH + torsoH + headR * 0.8;
+    head.position.y = torsoH + 0.2 + headR * 0.85;
     head.castShadow = true;
-    group.add(head);
+    hipGroup.add(head);
 
-    // Hair (random style)
-    const hairStyle = Math.floor(Math.random() * 4);
-    if (hairStyle === 0) {
-        // Short flat top
-        const hairGeo = new THREE.BoxGeometry(headR * 1.6, headR * 0.4, headR * 1.6);
-        const hair = new THREE.Mesh(hairGeo, hairMat);
-        hair.position.y = head.position.y + headR * 0.7;
-        group.add(hair);
-    } else if (hairStyle === 1) {
-        // Mohawk
-        const hairGeo = new THREE.BoxGeometry(headR * 0.3, headR * 0.6, headR * 1.5);
-        const hair = new THREE.Mesh(hairGeo, hairMat);
-        hair.position.y = head.position.y + headR * 0.6;
-        group.add(hair);
-    } else if (hairStyle === 2) {
-        // Full hair
-        const hairGeo = new THREE.SphereGeometry(headR * 1.1, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-        const hair = new THREE.Mesh(hairGeo, hairMat);
-        hair.position.y = head.position.y + headR * 0.1;
-        group.add(hair);
+    // Face features
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const pupilMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const mouthMat = new THREE.MeshBasicMaterial({ color: 0x442222 });
+    for (const sx of [-1, 1]) {
+        // Eye white
+        const eyeGeo = new THREE.SphereGeometry(0.06, 6, 6);
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(sx * 0.12, head.position.y + 0.05, headR * 0.82);
+        hipGroup.add(eye);
+        // Pupil
+        const pupGeo = new THREE.SphereGeometry(0.035, 5, 5);
+        const pup = new THREE.Mesh(pupGeo, pupilMat);
+        pup.position.set(sx * 0.12, head.position.y + 0.05, headR * 0.88);
+        hipGroup.add(pup);
     }
-    // Style 3 = bald
+    // Mouth
+    const mouthGeo = new THREE.BoxGeometry(0.12, 0.03, 0.02);
+    const mouth = new THREE.Mesh(mouthGeo, mouthMat);
+    mouth.position.set(0, head.position.y - 0.12, headR * 0.85);
+    hipGroup.add(mouth);
 
-    // Eyes (simple dots)
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
-    const eyeGeo = new THREE.SphereGeometry(0.05, 6, 6);
-    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
-    eyeL.position.set(-0.12, head.position.y + 0.05, headR * 0.85);
-    group.add(eyeL);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.12;
-    group.add(eyeR);
+    // Hair
+    const hairStyle = Math.floor(Math.random() * 5);
+    const headTopY = head.position.y;
+    if (hairStyle === 0) {
+        const g = new THREE.BoxGeometry(headR * 1.6, headR * 0.35, headR * 1.5);
+        const h = new THREE.Mesh(g, hairMat);
+        h.position.y = headTopY + headR * 0.65;
+        hipGroup.add(h);
+    } else if (hairStyle === 1) {
+        const g = new THREE.BoxGeometry(headR * 0.25, headR * 0.55, headR * 1.4);
+        const h = new THREE.Mesh(g, hairMat);
+        h.position.y = headTopY + headR * 0.55;
+        hipGroup.add(h);
+    } else if (hairStyle === 2) {
+        const g = new THREE.SphereGeometry(headR * 1.08, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
+        const h = new THREE.Mesh(g, hairMat);
+        h.position.y = headTopY + headR * 0.08;
+        hipGroup.add(h);
+    } else if (hairStyle === 3) {
+        // Headband
+        const g = new THREE.TorusGeometry(headR * 0.92, 0.04, 6, 16);
+        const hb = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: teamColor1, roughness: 0.5 }));
+        hb.position.y = headTopY + headR * 0.25;
+        hb.rotation.x = Math.PI / 2;
+        hipGroup.add(hb);
+    }
+    // style 4 = bald
 
-    // --- Arms ---
-    const armParts = { left: [], right: [] };
+    // === ARMS (hierarchical: shoulder → upper arm → elbow → forearm → hand) ===
+    const arms = {};
     for (const side of [-1, 1]) {
         const label = side === -1 ? 'left' : 'right';
+        const sx = side * (torsoW / 2 + limbR * 1.2);
 
-        // Upper arm (jersey color)
-        const upperGeo = new THREE.CylinderGeometry(limbW, limbW * 0.9, armH * 0.5, 8);
-        const upper = new THREE.Mesh(upperGeo, jerseyMat);
-        upper.position.set(side * (torsoW / 2 + limbW * 0.5), legH + torsoH - armH * 0.25, 0);
-        upper.castShadow = true;
-        group.add(upper);
+        // Shoulder joint (pivot point)
+        const shoulderJoint = new THREE.Group();
+        shoulderJoint.position.set(sx, shoulderY, 0);
+        hipGroup.add(shoulderJoint);
 
-        // Lower arm (skin)
-        const lowerGeo = new THREE.CylinderGeometry(limbW * 0.85, limbW * 0.75, armH * 0.5, 8);
-        const lower = new THREE.Mesh(lowerGeo, skinMat);
-        lower.position.set(side * (torsoW / 2 + limbW * 0.5), legH + torsoH - armH * 0.75, 0);
-        lower.castShadow = true;
-        group.add(lower);
+        // Upper arm
+        const uaGeo = new THREE.CylinderGeometry(limbR * 1.1, limbR, upperArmLen, 8);
+        uaGeo.translate(0, -upperArmLen / 2, 0); // hang downward from pivot
+        const upperArm = new THREE.Mesh(uaGeo, jerseyMat);
+        upperArm.castShadow = true;
+        shoulderJoint.add(upperArm);
+
+        // Elbow joint (at bottom of upper arm)
+        const elbowJoint = new THREE.Group();
+        elbowJoint.position.y = -upperArmLen;
+        shoulderJoint.add(elbowJoint);
+
+        // Elbow sphere (visible joint)
+        const elbowGeo = new THREE.SphereGeometry(limbR * 1.0, 6, 6);
+        const elbow = new THREE.Mesh(elbowGeo, jointMat);
+        elbowJoint.add(elbow);
+
+        // Forearm
+        const faGeo = new THREE.CylinderGeometry(limbR * 0.9, limbR * 0.75, forearmLen, 8);
+        faGeo.translate(0, -forearmLen / 2, 0);
+        const forearm = new THREE.Mesh(faGeo, skinMat);
+        forearm.castShadow = true;
+        elbowJoint.add(forearm);
 
         // Hand
-        const handGeo = new THREE.SphereGeometry(limbW * 0.9, 6, 6);
+        const handGeo = new THREE.SphereGeometry(limbR * 1.1, 7, 6);
         const hand = new THREE.Mesh(handGeo, skinMat);
-        hand.position.set(side * (torsoW / 2 + limbW * 0.5), legH + torsoH - armH, 0);
-        group.add(hand);
+        hand.position.y = -forearmLen;
+        elbowJoint.add(hand);
 
-        armParts[label] = { upper, lower, hand };
+        arms[label] = { shoulderJoint, elbowJoint, hand };
     }
 
-    // --- Legs ---
-    const legParts = { left: [], right: [] };
+    // === LEGS (hierarchical: hip joint → thigh → knee → shin → ankle → shoe) ===
+    const legs = {};
     for (const side of [-1, 1]) {
         const label = side === -1 ? 'left' : 'right';
+        const sx = side * torsoW * 0.28;
 
-        // Upper leg (shorts)
-        const upperGeo = new THREE.CylinderGeometry(limbW * 1.3, limbW * 1.1, legH * 0.45, 8);
-        const upper = new THREE.Mesh(upperGeo, shortsMat);
-        upper.position.set(side * torsoW * 0.25, legH * 0.75, 0);
-        upper.castShadow = true;
-        group.add(upper);
+        // Hip joint (pivot at waist level)
+        const hipJoint = new THREE.Group();
+        hipJoint.position.set(sx, 0, 0);
+        hipGroup.add(hipJoint);
 
-        // Lower leg (skin)
-        const lowerGeo = new THREE.CylinderGeometry(limbW * 1.0, limbW * 0.85, legH * 0.45, 8);
-        const lower = new THREE.Mesh(lowerGeo, skinMat);
-        lower.position.set(side * torsoW * 0.25, legH * 0.3, 0);
-        lower.castShadow = true;
-        group.add(lower);
+        // Thigh (shorts)
+        const thGeo = new THREE.CylinderGeometry(limbR * 1.4, limbR * 1.15, thighLen, 8);
+        thGeo.translate(0, -thighLen / 2, 0);
+        const thigh = new THREE.Mesh(thGeo, shortsMat);
+        thigh.castShadow = true;
+        hipJoint.add(thigh);
 
-        // Shoe
-        const shoeGeo = new THREE.BoxGeometry(limbW * 2.2, 0.2, limbW * 3.2);
-        const shoe = new THREE.Mesh(shoeGeo, shoeMat);
-        shoe.position.set(side * torsoW * 0.25, 0.1, 0.15);
-        shoe.castShadow = true;
-        group.add(shoe);
+        // Knee joint
+        const kneeJoint = new THREE.Group();
+        kneeJoint.position.y = -thighLen;
+        hipJoint.add(kneeJoint);
 
-        legParts[label] = { upper, lower, shoe };
+        // Knee sphere
+        const kneeGeo = new THREE.SphereGeometry(limbR * 1.15, 6, 6);
+        const knee = new THREE.Mesh(kneeGeo, skinMat);
+        kneeJoint.add(knee);
+
+        // Shin
+        const shGeo = new THREE.CylinderGeometry(limbR * 1.1, limbR * 0.85, shinLen, 8);
+        shGeo.translate(0, -shinLen / 2, 0);
+        const shin = new THREE.Mesh(shGeo, skinMat);
+        shin.castShadow = true;
+        kneeJoint.add(shin);
+
+        // Sock (top of shoe area)
+        const sockGeo = new THREE.CylinderGeometry(limbR * 0.95, limbR * 1.0, shinLen * 0.15, 8);
+        const sock = new THREE.Mesh(sockGeo, sockMat);
+        sock.position.y = -shinLen * 0.85;
+        kneeJoint.add(sock);
+
+        // Ankle / shoe pivot
+        const ankleJoint = new THREE.Group();
+        ankleJoint.position.y = -shinLen;
+        kneeJoint.add(ankleJoint);
+
+        // Shoe (more detailed than a plain box)
+        const shoeGroup = new THREE.Group();
+        // Sole
+        const soleGeo = new THREE.BoxGeometry(limbR * 2.6, 0.1, limbR * 3.8);
+        const sole = new THREE.Mesh(soleGeo, new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.8 }));
+        sole.position.y = -0.08;
+        sole.position.z = 0.08;
+        shoeGroup.add(sole);
+        // Upper shoe
+        const shoeTopGeo = new THREE.BoxGeometry(limbR * 2.4, 0.2, limbR * 3.4);
+        const shoeTop = new THREE.Mesh(shoeTopGeo, shoeMat);
+        shoeTop.position.y = 0.02;
+        shoeTop.position.z = 0.08;
+        shoeGroup.add(shoeTop);
+        // Toe cap
+        const toeCap = new THREE.Mesh(
+            new THREE.SphereGeometry(limbR * 1.1, 6, 4, 0, Math.PI * 2, 0, Math.PI / 2),
+            shoeMat
+        );
+        toeCap.rotation.x = Math.PI / 2;
+        toeCap.position.set(0, 0.02, limbR * 1.7 + 0.08);
+        shoeGroup.add(toeCap);
+
+        ankleJoint.add(shoeGroup);
+
+        legs[label] = { hipJoint, kneeJoint, ankleJoint };
     }
 
-    // --- Selection ring (shown for active player) ---
+    // === SELECTION RING ===
     const ringGeo = new THREE.RingGeometry(0.8, 1.0, 24);
-    const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xffd700,
-        transparent: true,
-        opacity: 0.6,
-        side: THREE.DoubleSide,
-    });
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd700, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
     const ring = new THREE.Mesh(ringGeo, ringMat);
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.03;
     ring.visible = false;
     group.add(ring);
 
-    // Store references for animation
+    // === NAME TAG ===
+    const nameSprite = createTextSprite(playerData.name.split(' ')[1] || playerData.name, teamColor1);
+    nameSprite.position.y = hipY + torsoH + headR * 2 + 0.8;
+    nameSprite.scale.set(2.5, 0.7, 1);
+    group.add(nameSprite);
+
+    // === STORE SKELETON FOR ANIMATION ===
     group.userData = {
-        armParts,
-        legParts,
+        arms,    // { left: { shoulderJoint, elbowJoint, hand }, right: ... }
+        legs,    // { left: { hipJoint, kneeJoint, ankleJoint }, right: ... }
+        hipGroup,
         head,
         torso,
         ring,
         heightScale,
+        hipY,
+        torsoH,
+        shoulderY,
+        upperArmLen,
+        forearmLen,
+        thighLen,
+        shinLen,
         baseY: 0,
         animTime: Math.random() * 100,
         isJumping: false,
@@ -1870,14 +1981,10 @@ function createPlayerModel(playerData, teamColor1, teamColor2) {
         playerData: playerData,
     };
 
-    // Position tag (floating name)
-    const nameSprite = createTextSprite(playerData.name.split(' ')[1] || playerData.name, teamColor1);
-    nameSprite.position.y = legH + torsoH + headR * 2 + 0.5;
-    nameSprite.scale.set(2.5, 0.7, 1);
-    group.add(nameSprite);
-
     return group;
 }
+
+// ── Textures ──
 
 function createNumberTexture(number, color) {
     const canvas = document.createElement('canvas');
@@ -1898,125 +2005,156 @@ function createTextSprite(text, bgColor) {
     canvas.width = 256;
     canvas.height = 64;
     const ctx = canvas.getContext('2d');
-
     const colorHex = typeof bgColor === 'number' ? `#${bgColor.toString(16).padStart(6, '0')}` : bgColor;
-
     ctx.fillStyle = colorHex;
     ctx.globalAlpha = 0.7;
     ctx.fillRect(0, 0, 256, 64);
     ctx.globalAlpha = 1;
-
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 28px Arial';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 128, 32);
-
     const tex = new THREE.CanvasTexture(canvas);
     const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
     return new THREE.Sprite(mat);
 }
 
-function animatePlayer(model, state, dt) {
-    const data = model.userData;
-    data.animTime += dt;
+// ── Animation ──
 
-    const { armParts, legParts } = data;
+function animatePlayer(model, state, dt) {
+    const d = model.userData;
+    if (!d.arms) return; // safety check
+    d.animTime += dt;
+
     const speed = state.speed || 0;
     const isRunning = speed > 0.5;
     const isDribbling = state.hasBall && !state.isShooting;
     const isShooting = state.isShooting;
+    const charge = state.shootCharge || 0;
 
-    // Running animation
+    const { arms, legs } = d;
+    const lL = legs.left, lR = legs.right;
+    const aL = arms.left, aR = arms.right;
+
+    // --- RUNNING ---
     if (isRunning) {
-        const freq = 8 * Math.min(speed / 10, 1.5);
-        const amp = 0.3 * Math.min(speed / 8, 1);
+        const freq = 9 * Math.min(speed / 10, 1.6);
+        const amp = 0.55 * Math.min(speed / 8, 1);
+        const t = d.animTime * freq;
 
-        // Leg swing
-        const legSwing = Math.sin(data.animTime * freq) * amp;
-        legParts.left.upper.position.z = 0 + legSwing * 1.5;
-        legParts.right.upper.position.z = 0 - legSwing * 1.5;
-        legParts.left.lower.position.z = 0 + legSwing * 1.0;
-        legParts.right.lower.position.z = 0 - legSwing * 1.0;
-        legParts.left.shoe.position.z = 0.15 + legSwing * 0.8;
-        legParts.right.shoe.position.z = 0.15 - legSwing * 0.8;
+        // Hip joints swing forward/back (rotation around X axis)
+        const hipSwing = Math.sin(t) * amp;
+        lL.hipJoint.rotation.x = hipSwing;
+        lR.hipJoint.rotation.x = -hipSwing;
 
-        // Arm swing (opposite to legs)
+        // Knees bend on the back-swing (only bend backward, not forward)
+        const lKnee = Math.max(0, -Math.sin(t)) * amp * 1.2;
+        const rKnee = Math.max(0, Math.sin(t)) * amp * 1.2;
+        lL.kneeJoint.rotation.x = lKnee;
+        lR.kneeJoint.rotation.x = rKnee;
+
+        // Feet stay roughly flat
+        lL.ankleJoint.rotation.x = -hipSwing * 0.3 - lKnee * 0.3;
+        lR.ankleJoint.rotation.x = hipSwing * 0.3 - rKnee * 0.3;
+
+        // Arms swing opposite to legs
         if (!isDribbling && !isShooting) {
-            armParts.left.upper.position.z = 0 - legSwing * 1.2;
-            armParts.left.lower.position.z = 0 - legSwing * 0.8;
-            armParts.left.hand.position.z = 0 - legSwing * 0.6;
-            armParts.right.upper.position.z = 0 + legSwing * 1.2;
-            armParts.right.lower.position.z = 0 + legSwing * 0.8;
-            armParts.right.hand.position.z = 0 + legSwing * 0.6;
+            aL.shoulderJoint.rotation.x = -hipSwing * 0.8;
+            aR.shoulderJoint.rotation.x = hipSwing * 0.8;
+            // Elbows bend when arm swings back
+            aL.elbowJoint.rotation.x = Math.max(0, hipSwing) * 0.6;
+            aR.elbowJoint.rotation.x = Math.max(0, -hipSwing) * 0.6;
+            // Reset side rotation
+            aL.shoulderJoint.rotation.z = 0;
+            aR.shoulderJoint.rotation.z = 0;
         }
 
         // Subtle body bob
-        model.position.y = data.baseY + Math.abs(Math.sin(data.animTime * freq)) * 0.1;
+        model.position.y = d.baseY + Math.abs(Math.sin(t)) * 0.08;
+
+        // Slight torso lean forward while running
+        d.hipGroup.rotation.x = 0.06;
     } else {
-        // Idle - reset legs
-        legParts.left.upper.position.z = 0;
-        legParts.right.upper.position.z = 0;
-        legParts.left.lower.position.z = 0;
-        legParts.right.lower.position.z = 0;
-        legParts.left.shoe.position.z = 0.15;
-        legParts.right.shoe.position.z = 0.15;
+        // --- IDLE ---
+        const breath = Math.sin(d.animTime * 2);
 
-        // Idle breathing
-        const breath = Math.sin(data.animTime * 2) * 0.03;
-        model.position.y = data.baseY + breath;
-    }
+        // Athletic stance: slight knee bend
+        lL.hipJoint.rotation.x = 0.05;
+        lR.hipJoint.rotation.x = 0.05;
+        lL.kneeJoint.rotation.x = 0.1;
+        lR.kneeJoint.rotation.x = 0.1;
+        lL.ankleJoint.rotation.x = -0.05;
+        lR.ankleJoint.rotation.x = -0.05;
 
-    // Dribbling arm animation
-    if (isDribbling) {
-        const dribFreq = 6;
-        const dribble = Math.sin(data.animTime * dribFreq) * 0.5;
-        // Right hand dribbles
-        armParts.right.upper.position.z = 0.3;
-        armParts.right.lower.position.z = 0.3;
-        armParts.right.hand.position.y = data.heightScale * 0.35 + dribble * 0.5;
-        armParts.right.hand.position.z = 0.5;
-
-        // Left arm natural
-        armParts.left.upper.position.z = 0;
-        armParts.left.lower.position.z = 0;
-    }
-
-    // Shooting animation
-    if (isShooting) {
-        const shootPhase = state.shootCharge || 0; // 0-1
-        // Raise arms up
-        const raise = shootPhase;
-        armParts.right.upper.position.y = data.heightScale * 0.62 + raise * 1.5;
-        armParts.right.upper.position.z = raise * 0.8;
-        armParts.right.lower.position.y = data.heightScale * 0.62 + raise * 2.2;
-        armParts.right.lower.position.z = raise * 0.4;
-        armParts.right.hand.position.y = data.heightScale * 0.62 + raise * 2.8;
-        armParts.right.hand.position.z = raise * 0.2;
-
-        armParts.left.upper.position.y = data.heightScale * 0.62 + raise * 1.0;
-        armParts.left.upper.position.z = raise * 0.5;
-        armParts.left.lower.position.y = data.heightScale * 0.62 + raise * 1.5;
-        armParts.left.lower.position.z = raise * 0.3;
-    } else if (!isDribbling) {
-        // Reset arms
-        const resetSpeed = 5 * dt;
-        for (const side of ['left', 'right']) {
-            const baseY = data.heightScale * 0.62;
-            armParts[side].upper.position.y += (baseY - armParts[side].upper.position.y) * resetSpeed;
-            armParts[side].lower.position.y += (baseY - 0.3 - armParts[side].lower.position.y) * resetSpeed;
-            armParts[side].hand.position.y += (baseY - 0.6 - armParts[side].hand.position.y) * resetSpeed;
+        if (!isDribbling && !isShooting) {
+            aL.shoulderJoint.rotation.x = 0.08;
+            aR.shoulderJoint.rotation.x = 0.08;
+            aL.shoulderJoint.rotation.z = -0.15; // arms slightly out
+            aR.shoulderJoint.rotation.z = 0.15;
+            aL.elbowJoint.rotation.x = 0.15;
+            aR.elbowJoint.rotation.x = 0.15;
         }
+
+        model.position.y = d.baseY + breath * 0.02;
+        d.hipGroup.rotation.x = 0.03;
     }
 
-    // Jumping
-    if (data.isJumping) {
-        data.jumpVelocity -= 30 * dt;
-        data.baseY += data.jumpVelocity * dt;
-        if (data.baseY <= 0) {
-            data.baseY = 0;
-            data.isJumping = false;
-            data.jumpVelocity = 0;
+    // --- DRIBBLING ---
+    if (isDribbling) {
+        const dFreq = 7;
+        const dribPhase = Math.sin(d.animTime * dFreq);
+
+        // Right arm dribbles
+        aR.shoulderJoint.rotation.x = 0.3 + dribPhase * 0.2;
+        aR.shoulderJoint.rotation.z = 0.15;
+        aR.elbowJoint.rotation.x = 0.6 + dribPhase * 0.4;
+
+        // Left arm guards/shields
+        aL.shoulderJoint.rotation.x = 0.2;
+        aL.shoulderJoint.rotation.z = -0.4;
+        aL.elbowJoint.rotation.x = 0.8;
+    }
+
+    // --- SHOOTING ---
+    if (isShooting) {
+        const r = charge; // 0→1
+
+        // Shooting arm (right) rises up
+        aR.shoulderJoint.rotation.x = -1.2 * r; // raise backward (over head)
+        aR.shoulderJoint.rotation.z = 0.1 * r;
+        aR.elbowJoint.rotation.x = 0.5 + r * 1.0; // elbow bends then extends
+
+        // Guide hand (left)
+        aL.shoulderJoint.rotation.x = -0.8 * r;
+        aL.shoulderJoint.rotation.z = -0.2 * r;
+        aL.elbowJoint.rotation.x = 0.4 + r * 0.5;
+
+        // Legs coil then extend
+        const coil = Math.min(r * 2, 1); // coil in first half
+        lL.hipJoint.rotation.x = 0.15 * coil;
+        lR.hipJoint.rotation.x = 0.15 * coil;
+        lL.kneeJoint.rotation.x = 0.4 * coil;
+        lR.kneeJoint.rotation.x = 0.4 * coil;
+
+        d.hipGroup.rotation.x = 0.05;
+    } else if (!isDribbling && !isRunning) {
+        // Smooth reset of arms/legs handled by idle pose above
+    }
+
+    // --- JUMPING ---
+    if (d.isJumping) {
+        d.jumpVelocity -= 30 * dt;
+        d.baseY += d.jumpVelocity * dt;
+        if (d.baseY <= 0) {
+            d.baseY = 0;
+            d.isJumping = false;
+            d.jumpVelocity = 0;
+        }
+        // Tuck legs slightly in air
+        if (d.baseY > 0.5) {
+            lL.kneeJoint.rotation.x = Math.min(lL.kneeJoint.rotation.x + 0.3, 0.8);
+            lR.kneeJoint.rotation.x = Math.min(lR.kneeJoint.rotation.x + 0.3, 0.8);
         }
     }
 }
@@ -2030,7 +2168,7 @@ function playerJump(model, power) {
 }
 
 function setPlayerSelected(model, selected) {
-    model.userData.ring.visible = selected;
+    if (model.userData.ring) model.userData.ring.visible = selected;
 }
 
 // ========== CONTROLS ==========
