@@ -872,6 +872,7 @@ export class GameEngine {
                 this.ball.userData.isShot = false;
                 this.ball.userData.isFree = true;
                 this.controls.vibrateBlock();
+                this.events.emit(EVENTS.BLOCK, { blocker });
             }
         }
     }

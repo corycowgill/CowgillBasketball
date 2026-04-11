@@ -634,6 +634,7 @@ canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed;
 
 
 
+
     <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
     <script>
     (function() {
@@ -3968,6 +3969,7 @@ class GameEngine {
                 this.ball.userData.isShot = false;
                 this.ball.userData.isFree = true;
                 this.controls.vibrateBlock();
+                this.events.emit(EVENTS.BLOCK, { blocker });
             }
         }
     }
@@ -5489,6 +5491,433 @@ class UIManager {
     }
 }
 
+// ========== AUDIO ==========
+// === PROCEDURAL AUDIO ENGINE ===
+// All sounds generated with Web Audio API — no external files needed.
+
+class AudioEngine {
+    constructor() {
+        this.ctx = null;     // AudioContext created on first user interaction
+        this.masterGain = null;
+        this.volume = 0.5;
+        this._initialized = false;
+    }
+
+    /** Must be called from a user gesture (click/keypress) to unlock audio. */
+    init() {
+        if (this._initialized) return;
+        try {
+            this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+            this.masterGain = this.ctx.createGain();
+            this.masterGain.gain.value = this.volume;
+            this.masterGain.connect(this.ctx.destination);
+            this._initialized = true;
+        } catch (_) { /* browser doesn't support Web Audio */ }
+    }
+
+    _ensureCtx() {
+        if (!this._initialized) this.init();
+        if (this.ctx?.state === 'suspended') this.ctx.resume();
+        return this._initialized;
+    }
+
+    // ── SOUND EFFECTS ──────────────────────────────────────
+
+    /** Ball swishing through the net — white noise burst with bandpass */
+    swish() {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+        const dur = 0.35;
+
+        const noise = this._noiseBuffer(dur);
+        const src = this.ctx.createBufferSource();
+        src.buffer = noise;
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 3000;
+        bp.Q.value = 2;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.4, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+        src.connect(bp).connect(gain).connect(this.masterGain);
+        src.start(t);
+        src.stop(t + dur);
+    }
+
+    /** Ball bouncing on hardwood */
+    bounce(intensity) {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+        const vol = Math.min(1, (intensity || 0.5)) * 0.3;
+
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(180, t);
+        osc.frequency.exponentialRampToValueAtTime(60, t + 0.1);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(vol, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+
+        osc.connect(gain).connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.15);
+    }
+
+    /** Rim clang — metallic ring */
+    rimHit() {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+
+        // Two detuned oscillators for metallic sound
+        for (const freq of [800, 1250]) {
+            const osc = this.ctx.createOscillator();
+            osc.type = 'triangle';
+            osc.frequency.value = freq;
+
+            const gain = this.ctx.createGain();
+            gain.gain.setValueAtTime(0.2, t);
+            gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+
+            osc.connect(gain).connect(this.masterGain);
+            osc.start(t);
+            osc.stop(t + 0.3);
+        }
+    }
+
+    /** Buzzer — loud square wave honk */
+    buzzer() {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+        const dur = 1.2;
+
+        const osc = this.ctx.createOscillator();
+        osc.type = 'square';
+        osc.frequency.value = 220;
+
+        const osc2 = this.ctx.createOscillator();
+        osc2.type = 'square';
+        osc2.frequency.value = 277;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.25, t);
+        gain.gain.setValueAtTime(0.25, t + dur - 0.1);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+
+        osc.connect(gain);
+        osc2.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(t);
+        osc2.start(t);
+        osc.stop(t + dur);
+        osc2.stop(t + dur);
+    }
+
+    /** Whistle — referee whistle for fouls/violations */
+    whistle() {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(2800, t);
+        osc.frequency.setValueAtTime(3200, t + 0.1);
+        osc.frequency.setValueAtTime(2800, t + 0.2);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.2, t);
+        gain.gain.setValueAtTime(0.2, t + 0.25);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
+
+        osc.connect(gain).connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.4);
+    }
+
+    /** Crowd cheer — filtered noise swell */
+    crowdCheer(duration) {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+        const dur = duration || 2.0;
+
+        const noise = this._noiseBuffer(dur);
+        const src = this.ctx.createBufferSource();
+        src.buffer = noise;
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1200;
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 600;
+        bp.Q.value = 0.5;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.01, t);
+        gain.gain.linearRampToValueAtTime(0.35, t + 0.3);
+        gain.gain.setValueAtTime(0.35, t + dur * 0.6);
+        gain.gain.exponentialRampToValueAtTime(0.01, t + dur);
+
+        src.connect(lp).connect(bp).connect(gain).connect(this.masterGain);
+        src.start(t);
+        src.stop(t + dur);
+    }
+
+    /** Sneaker squeak — short filtered noise */
+    squeak() {
+        if (!this._ensureCtx()) return;
+        if (Math.random() > 0.15) return; // only squeak occasionally
+        const t = this.ctx.currentTime;
+
+        const noise = this._noiseBuffer(0.06);
+        const src = this.ctx.createBufferSource();
+        src.buffer = noise;
+
+        const hp = this.ctx.createBiquadFilter();
+        hp.type = 'highpass';
+        hp.frequency.value = 2000 + Math.random() * 2000;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.06, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+
+        src.connect(hp).connect(gain).connect(this.masterGain);
+        src.start(t);
+        src.stop(t + 0.06);
+    }
+
+    /** Dunk slam — deep impact thud */
+    dunkSlam() {
+        if (!this._ensureCtx()) return;
+        const t = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(100, t);
+        osc.frequency.exponentialRampToValueAtTime(30, t + 0.2);
+
+        const noise = this._noiseBuffer(0.15);
+        const nSrc = this.ctx.createBufferSource();
+        nSrc.buffer = noise;
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 400;
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.5, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.3, t);
+        nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+
+        osc.connect(gain).connect(this.masterGain);
+        nSrc.connect(lp).connect(nGain).connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.3);
+        nSrc.start(t);
+        nSrc.stop(t + 0.2);
+    }
+
+    /** Background crowd ambience — looping low murmur */
+    startAmbience() {
+        if (!this._ensureCtx()) return;
+        if (this._ambienceNode) return;
+
+        const bufLen = this.ctx.sampleRate * 3;
+        const buf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        // Brown noise (integrated white noise) for crowd murmur
+        let last = 0;
+        for (let i = 0; i < bufLen; i++) {
+            const white = Math.random() * 2 - 1;
+            last = (last + 0.02 * white) / 1.02;
+            data[i] = last * 3.5;
+        }
+
+        const src = this.ctx.createBufferSource();
+        src.buffer = buf;
+        src.loop = true;
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 500;
+
+        const gain = this.ctx.createGain();
+        gain.gain.value = 0.08;
+
+        src.connect(lp).connect(gain).connect(this.masterGain);
+        src.start();
+
+        this._ambienceNode = src;
+        this._ambienceGain = gain;
+    }
+
+    stopAmbience() {
+        if (this._ambienceNode) {
+            this._ambienceNode.stop();
+            this._ambienceNode = null;
+        }
+    }
+
+    // ── Helpers ──
+
+    _noiseBuffer(duration) {
+        const len = Math.ceil(this.ctx.sampleRate * duration);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        return buf;
+    }
+
+    setVolume(v) {
+        this.volume = v;
+        if (this.masterGain) this.masterGain.gain.value = v;
+    }
+}
+
+// ========== EFFECTS ==========
+// === VISUAL EFFECTS SYSTEM ===
+// Particle bursts, screen flash, score popups — all using Three.js
+
+
+class EffectsManager {
+    constructor(scene) {
+        this.scene = scene;
+        this.particles = [];   // active particle groups
+        this.flashOverlay = null;
+    }
+
+    update(dt) {
+        // Update all active particle systems
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+            const ps = this.particles[i];
+            ps.age += dt;
+            if (ps.age > ps.lifetime) {
+                this.scene.remove(ps.group);
+                this.particles.splice(i, 1);
+                continue;
+            }
+            const t = ps.age / ps.lifetime;
+            for (const p of ps.items) {
+                p.mesh.position.add(p.vel.clone().multiplyScalar(dt));
+                p.vel.y -= 15 * dt; // gravity
+                p.mesh.material.opacity = 1 - t;
+                p.mesh.scale.multiplyScalar(0.98);
+            }
+        }
+    }
+
+    /** Burst of colored particles at a world position */
+    particleBurst(x, y, z, color, count) {
+        const group = new THREE.Group();
+        const items = [];
+
+        for (let i = 0; i < (count || 20); i++) {
+            const size = 0.1 + Math.random() * 0.2;
+            const geo = new THREE.BoxGeometry(size, size, size);
+            const mat = new THREE.MeshBasicMaterial({
+                color: color || 0xffd700,
+                transparent: true,
+                opacity: 1,
+            });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(x, y, z);
+
+            const speed = 5 + Math.random() * 10;
+            const angle = Math.random() * Math.PI * 2;
+            const elev = Math.random() * Math.PI * 0.6;
+            const vel = new THREE.Vector3(
+                Math.cos(angle) * Math.sin(elev) * speed,
+                Math.cos(elev) * speed + 5,
+                Math.sin(angle) * Math.sin(elev) * speed
+            );
+
+            group.add(mesh);
+            items.push({ mesh, vel });
+        }
+
+        this.scene.add(group);
+        this.particles.push({ group, items, age: 0, lifetime: 1.5 });
+    }
+
+    /** Score celebration — particles at the hoop */
+    scoreEffect(hoopX, hoopY, hoopZ, points) {
+        const color = points === 3 ? 0xffd700 : 0x4ade80;
+        const count = points === 3 ? 35 : 20;
+        this.particleBurst(hoopX, hoopY, hoopZ, color, count);
+
+        // Extra sparkle for 3-pointers
+        if (points === 3) {
+            setTimeout(() => this.particleBurst(hoopX, hoopY + 1, hoopZ, 0xff6b35, 15), 150);
+        }
+    }
+
+    /** Dunk impact — ground particles + flash */
+    dunkEffect(x, y, z) {
+        this.particleBurst(x, y, z, 0xff4400, 25);
+        this.screenFlash(0xff4400, 0.15);
+    }
+
+    /** Brief screen-edge flash (CSS overlay) */
+    screenFlash(color, duration) {
+        let el = document.getElementById('screen-flash');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'screen-flash';
+            el.style.cssText = `
+                position:fixed;top:0;left:0;width:100%;height:100%;
+                pointer-events:none;z-index:45;opacity:0;
+                transition:opacity 0.05s;
+            `;
+            document.body.appendChild(el);
+        }
+        const hex = typeof color === 'number' ? '#' + color.toString(16).padStart(6, '0') : color;
+        el.style.background = `radial-gradient(ellipse at center, ${hex}33 0%, transparent 70%)`;
+        el.style.opacity = '1';
+        setTimeout(() => { el.style.opacity = '0'; }, (duration || 0.15) * 1000);
+    }
+
+    /** Big score announcement text (fades in then out) */
+    scoreAnnouncement(text, color) {
+        let el = document.getElementById('score-announcement');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'score-announcement';
+            el.style.cssText = `
+                position:fixed;top:22%;left:50%;transform:translate(-50%,-50%) scale(0.5);
+                font-size:3rem;font-weight:900;letter-spacing:6px;
+                text-transform:uppercase;pointer-events:none;z-index:55;
+                opacity:0;transition:all 0.3s cubic-bezier(0.16,1,0.3,1);
+                text-shadow:0 4px 20px rgba(0,0,0,0.8);
+            `;
+            document.body.appendChild(el);
+        }
+        el.textContent = text;
+        el.style.color = color || '#ffd700';
+        el.style.opacity = '1';
+        el.style.transform = 'translate(-50%,-50%) scale(1)';
+
+        clearTimeout(this._announceTimer);
+        this._announceTimer = setTimeout(() => {
+            el.style.opacity = '0';
+            el.style.transform = 'translate(-50%,-50%) scale(1.3)';
+        }, 1500);
+    }
+
+    cleanup() {
+        for (const ps of this.particles) {
+            this.scene.remove(ps.group);
+        }
+        this.particles = [];
+    }
+}
+
 // ========== MAIN ==========
 // === MAIN ENTRY POINT - Cowgill Basketball ===
 
@@ -5499,10 +5928,13 @@ class App {
         this.ui = new UIManager();
         this.draft = new DraftSystem();
         this.season = new SeasonMode();
-        this.mode = 'menu'; // 'menu', 'game', 'season'
+        this.audio = new AudioEngine();
+        this.effects = null; // created when game starts (needs scene)
+        this.mode = 'menu';
 
         this._lastTime = 0;
         this._animFrame = null;
+        this._squeakTimer = 0;
 
         this._init();
     }
@@ -5512,6 +5944,17 @@ class App {
         this.engine.controls.onGamepadChange = (connected, name) => {
             this.ui.showGamepadNotification(connected, name);
         };
+
+        // Unlock audio on first interaction
+        const unlockAudio = () => {
+            this.audio.init();
+            window.removeEventListener('click', unlockAudio);
+            window.removeEventListener('keydown', unlockAudio);
+            window.removeEventListener('touchstart', unlockAudio);
+        };
+        window.addEventListener('click', unlockAudio);
+        window.addEventListener('keydown', unlockAudio);
+        window.addEventListener('touchstart', unlockAudio);
 
         // Start the render loop
         this._loop(0);
@@ -5532,6 +5975,26 @@ class App {
         if (this.mode === 'game') {
             this.engine.update(dt);
 
+            // Update effects
+            if (this.effects) this.effects.update(dt);
+
+            // Sneaker squeaks when players move fast
+            this._squeakTimer -= dt;
+            if (this._squeakTimer <= 0) {
+                this._squeakTimer = 0.3;
+                const active = this.engine.getActivePlayer();
+                if (active && (active.lastSpeed || 0) > 5) {
+                    this.audio.squeak();
+                }
+            }
+
+            // Ball bounce sound
+            const ball = this.engine.ball;
+            if (ball && ball.position.y < ball.userData.radius + 0.2 &&
+                ball.userData.velocity.y < -2 && !ball.userData.isHeld) {
+                this.audio.bounce(Math.abs(ball.userData.velocity.y) / 20);
+            }
+
             // Update HUD
             const activePlayer = this.engine.getActivePlayer();
             if (activePlayer) {
@@ -5545,7 +6008,7 @@ class App {
                 this.ui.showShotMeter(false, 0);
             }
 
-            // Action hints – adapt to input method
+            // Action hints
             if (activePlayer) {
                 const ctrl = this.engine.controls;
                 const gp = ctrl.gamepadConnected;
@@ -5754,30 +6217,81 @@ class App {
         this.mode = 'game';
         this.engine.startGame(homeTeam, awayTeam, strategy);
 
+        // Create effects manager (needs the scene)
+        this.effects = new EffectsManager(this.engine.scene);
+
         // HUD
         this.ui.showHUD(homeTeam.name, awayTeam.name);
         this.engine.controls.showTouchControls(this.engine.controls.isMobile);
 
-        // Callbacks
-        this.engine.onScoreCallback = (home, away, team, points) => {
-            this.ui.updateScore(home, away);
+        // Start crowd ambience
+        this.audio.startAmbience();
 
-            // Flash score
+        // --- Wire game events via EventBus ---
+        const bus = this.engine.events;
+        bus.clear(); // clear old listeners from previous game
+
+        // Score event → UI update + audio + visual effects
+        bus.on(EVENTS.SCORE, ({ homeScore, awayScore, team, points }) => {
+            this.ui.updateScore(homeScore, awayScore);
+
+            // Flash scoreboard number
             const el = team === 'home' ? document.getElementById('hud-home-score') : document.getElementById('hud-away-score');
-            el.style.transform = 'scale(1.5)';
-            el.style.color = points === 3 ? '#ffd700' : '#4ade80';
-            setTimeout(() => {
-                el.style.transform = 'scale(1)';
-                el.style.color = '#fff';
-            }, 800);
-        };
+            if (el) {
+                el.style.transform = 'scale(1.5)';
+                el.style.color = points === 3 ? '#ffd700' : '#4ade80';
+                setTimeout(() => { el.style.transform = 'scale(1)'; el.style.color = '#fff'; }, 800);
+            }
 
+            // Audio
+            this.audio.swish();
+            this.audio.crowdCheer(points === 3 ? 3.0 : 2.0);
+
+            // Visual effects at the hoop
+            const gs = this.engine.gameState;
+            const hoopX = gs.attackDir * (47 - 4) - gs.attackDir * 1;
+            this.effects.scoreEffect(hoopX, 10, 0, points);
+
+            // Big announcement
+            if (points === 3) {
+                this.effects.scoreAnnouncement('THREE POINTER!', '#ffd700');
+            }
+        });
+
+        // Shot feedback → UI popup + rim sound
+        bus.on(EVENTS.SHOT_FEEDBACK, ({ type, timing, contest, quality }) => {
+            this.ui.showShotFeedback(type, timing, contest, quality);
+            if (type === 'DUNK') {
+                this.audio.dunkSlam();
+                this.effects.dunkEffect(this.engine.ball.position.x, 10, this.engine.ball.position.z);
+                this.effects.scoreAnnouncement('SLAM DUNK!', '#ff4400');
+            }
+        });
+
+        // Steal → sound
+        bus.on(EVENTS.STEAL, () => {
+            this.audio.whistle();
+        });
+
+        // Block → sound + flash
+        bus.on(EVENTS.BLOCK, () => {
+            this.audio.rimHit();
+            this.effects.screenFlash(0x4488ff, 0.1);
+        });
+
+        // Foul → whistle
+        bus.on(EVENTS.FOUL, () => {
+            this.audio.whistle();
+        });
+
+        // --- Legacy callbacks (for systems not yet on EventBus) ---
         this.engine.onClockCallback = (time, quarter, shotClock) => {
             this.ui.updateClock(time, quarter, shotClock);
         };
 
         this.engine.onQuarterEndCallback = (quarter, isOvertime) => {
             const gs = this.engine.gameState;
+            this.audio.buzzer();
             this.ui.showOverlay(
                 isOvertime ? 'OVERTIME' : quarter === 3 ? 'HALFTIME' : `END OF Q${quarter - 1}`,
                 homeTeam.name, gs.homeScore,
@@ -5795,34 +6309,27 @@ class App {
 
         this.engine.onGameOverCallback = (homeScore, awayScore) => {
             const isWin = homeScore > awayScore;
+            this.audio.buzzer();
+            this.audio.stopAmbience();
+            if (isWin) this.audio.crowdCheer(4);
             this.ui.showOverlay(
                 'GAME OVER',
                 homeTeam.name, homeScore,
                 awayTeam.name, awayScore,
                 isWin ? 'VICTORY!' : 'DEFEAT',
                 isWin,
-                [
-                    {
-                        text: onComplete ? 'CONTINUE' : 'MAIN MENU',
-                        primary: true,
-                        onClick: () => {
-                            this.ui.hideOverlay();
-                            this.engine.stop();
-                            this.mode = 'menu';
-                            if (onComplete) {
-                                onComplete(homeScore, awayScore);
-                            } else {
-                                this._showMainMenu();
-                            }
-                        }
+                [{
+                    text: onComplete ? 'CONTINUE' : 'MAIN MENU',
+                    primary: true,
+                    onClick: () => {
+                        this.ui.hideOverlay();
+                        this.engine.stop();
+                        this.mode = 'menu';
+                        if (onComplete) onComplete(homeScore, awayScore);
+                        else this._showMainMenu();
                     }
-                ]
+                }]
             );
-        };
-
-        // Shot feedback popup
-        this.engine.onShotFeedbackCallback = (type, timing, contest, quality) => {
-            this.ui.showShotFeedback(type, timing, contest, quality);
         };
     }
 }

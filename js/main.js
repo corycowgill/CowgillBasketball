@@ -3,6 +3,9 @@ import { GameEngine } from './gameEngine.js';
 import { UIManager } from './ui.js';
 import { DraftSystem } from './draft.js';
 import { SeasonMode } from './season.js';
+import { AudioEngine } from './audio.js';
+import { EffectsManager } from './effects.js';
+import { EVENTS } from './events.js';
 import { TEAM_DATA } from './utils.js';
 
 class App {
@@ -12,10 +15,13 @@ class App {
         this.ui = new UIManager();
         this.draft = new DraftSystem();
         this.season = new SeasonMode();
-        this.mode = 'menu'; // 'menu', 'game', 'season'
+        this.audio = new AudioEngine();
+        this.effects = null; // created when game starts (needs scene)
+        this.mode = 'menu';
 
         this._lastTime = 0;
         this._animFrame = null;
+        this._squeakTimer = 0;
 
         this._init();
     }
@@ -25,6 +31,17 @@ class App {
         this.engine.controls.onGamepadChange = (connected, name) => {
             this.ui.showGamepadNotification(connected, name);
         };
+
+        // Unlock audio on first interaction
+        const unlockAudio = () => {
+            this.audio.init();
+            window.removeEventListener('click', unlockAudio);
+            window.removeEventListener('keydown', unlockAudio);
+            window.removeEventListener('touchstart', unlockAudio);
+        };
+        window.addEventListener('click', unlockAudio);
+        window.addEventListener('keydown', unlockAudio);
+        window.addEventListener('touchstart', unlockAudio);
 
         // Start the render loop
         this._loop(0);
@@ -45,6 +62,26 @@ class App {
         if (this.mode === 'game') {
             this.engine.update(dt);
 
+            // Update effects
+            if (this.effects) this.effects.update(dt);
+
+            // Sneaker squeaks when players move fast
+            this._squeakTimer -= dt;
+            if (this._squeakTimer <= 0) {
+                this._squeakTimer = 0.3;
+                const active = this.engine.getActivePlayer();
+                if (active && (active.lastSpeed || 0) > 5) {
+                    this.audio.squeak();
+                }
+            }
+
+            // Ball bounce sound
+            const ball = this.engine.ball;
+            if (ball && ball.position.y < ball.userData.radius + 0.2 &&
+                ball.userData.velocity.y < -2 && !ball.userData.isHeld) {
+                this.audio.bounce(Math.abs(ball.userData.velocity.y) / 20);
+            }
+
             // Update HUD
             const activePlayer = this.engine.getActivePlayer();
             if (activePlayer) {
@@ -58,7 +95,7 @@ class App {
                 this.ui.showShotMeter(false, 0);
             }
 
-            // Action hints – adapt to input method
+            // Action hints
             if (activePlayer) {
                 const ctrl = this.engine.controls;
                 const gp = ctrl.gamepadConnected;
@@ -267,30 +304,81 @@ class App {
         this.mode = 'game';
         this.engine.startGame(homeTeam, awayTeam, strategy);
 
+        // Create effects manager (needs the scene)
+        this.effects = new EffectsManager(this.engine.scene);
+
         // HUD
         this.ui.showHUD(homeTeam.name, awayTeam.name);
         this.engine.controls.showTouchControls(this.engine.controls.isMobile);
 
-        // Callbacks
-        this.engine.onScoreCallback = (home, away, team, points) => {
-            this.ui.updateScore(home, away);
+        // Start crowd ambience
+        this.audio.startAmbience();
 
-            // Flash score
+        // --- Wire game events via EventBus ---
+        const bus = this.engine.events;
+        bus.clear(); // clear old listeners from previous game
+
+        // Score event → UI update + audio + visual effects
+        bus.on(EVENTS.SCORE, ({ homeScore, awayScore, team, points }) => {
+            this.ui.updateScore(homeScore, awayScore);
+
+            // Flash scoreboard number
             const el = team === 'home' ? document.getElementById('hud-home-score') : document.getElementById('hud-away-score');
-            el.style.transform = 'scale(1.5)';
-            el.style.color = points === 3 ? '#ffd700' : '#4ade80';
-            setTimeout(() => {
-                el.style.transform = 'scale(1)';
-                el.style.color = '#fff';
-            }, 800);
-        };
+            if (el) {
+                el.style.transform = 'scale(1.5)';
+                el.style.color = points === 3 ? '#ffd700' : '#4ade80';
+                setTimeout(() => { el.style.transform = 'scale(1)'; el.style.color = '#fff'; }, 800);
+            }
 
+            // Audio
+            this.audio.swish();
+            this.audio.crowdCheer(points === 3 ? 3.0 : 2.0);
+
+            // Visual effects at the hoop
+            const gs = this.engine.gameState;
+            const hoopX = gs.attackDir * (47 - 4) - gs.attackDir * 1;
+            this.effects.scoreEffect(hoopX, 10, 0, points);
+
+            // Big announcement
+            if (points === 3) {
+                this.effects.scoreAnnouncement('THREE POINTER!', '#ffd700');
+            }
+        });
+
+        // Shot feedback → UI popup + rim sound
+        bus.on(EVENTS.SHOT_FEEDBACK, ({ type, timing, contest, quality }) => {
+            this.ui.showShotFeedback(type, timing, contest, quality);
+            if (type === 'DUNK') {
+                this.audio.dunkSlam();
+                this.effects.dunkEffect(this.engine.ball.position.x, 10, this.engine.ball.position.z);
+                this.effects.scoreAnnouncement('SLAM DUNK!', '#ff4400');
+            }
+        });
+
+        // Steal → sound
+        bus.on(EVENTS.STEAL, () => {
+            this.audio.whistle();
+        });
+
+        // Block → sound + flash
+        bus.on(EVENTS.BLOCK, () => {
+            this.audio.rimHit();
+            this.effects.screenFlash(0x4488ff, 0.1);
+        });
+
+        // Foul → whistle
+        bus.on(EVENTS.FOUL, () => {
+            this.audio.whistle();
+        });
+
+        // --- Legacy callbacks (for systems not yet on EventBus) ---
         this.engine.onClockCallback = (time, quarter, shotClock) => {
             this.ui.updateClock(time, quarter, shotClock);
         };
 
         this.engine.onQuarterEndCallback = (quarter, isOvertime) => {
             const gs = this.engine.gameState;
+            this.audio.buzzer();
             this.ui.showOverlay(
                 isOvertime ? 'OVERTIME' : quarter === 3 ? 'HALFTIME' : `END OF Q${quarter - 1}`,
                 homeTeam.name, gs.homeScore,
@@ -308,34 +396,27 @@ class App {
 
         this.engine.onGameOverCallback = (homeScore, awayScore) => {
             const isWin = homeScore > awayScore;
+            this.audio.buzzer();
+            this.audio.stopAmbience();
+            if (isWin) this.audio.crowdCheer(4);
             this.ui.showOverlay(
                 'GAME OVER',
                 homeTeam.name, homeScore,
                 awayTeam.name, awayScore,
                 isWin ? 'VICTORY!' : 'DEFEAT',
                 isWin,
-                [
-                    {
-                        text: onComplete ? 'CONTINUE' : 'MAIN MENU',
-                        primary: true,
-                        onClick: () => {
-                            this.ui.hideOverlay();
-                            this.engine.stop();
-                            this.mode = 'menu';
-                            if (onComplete) {
-                                onComplete(homeScore, awayScore);
-                            } else {
-                                this._showMainMenu();
-                            }
-                        }
+                [{
+                    text: onComplete ? 'CONTINUE' : 'MAIN MENU',
+                    primary: true,
+                    onClick: () => {
+                        this.ui.hideOverlay();
+                        this.engine.stop();
+                        this.mode = 'menu';
+                        if (onComplete) onComplete(homeScore, awayScore);
+                        else this._showMainMenu();
                     }
-                ]
+                }]
             );
-        };
-
-        // Shot feedback popup
-        this.engine.onShotFeedbackCallback = (type, timing, contest, quality) => {
-            this.ui.showShotFeedback(type, timing, contest, quality);
         };
     }
 }
