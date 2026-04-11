@@ -33,6 +33,43 @@ export class UIManager {
 
         this._selectedHomeTeam = 0;
         this._selectedAwayTeam = 1;
+        this._notifTimer = null;
+    }
+
+    // === GAMEPAD NOTIFICATION ===
+    showGamepadNotification(connected, name) {
+        let toast = document.getElementById('gamepad-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'gamepad-toast';
+            toast.style.cssText = `
+                position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(80px);
+                background: rgba(20,20,40,0.95); border: 1px solid rgba(255,107,53,0.5);
+                border-radius: 10px; padding: 12px 24px; z-index: 9999;
+                display: flex; align-items: center; gap: 12px;
+                font-size: 0.9rem; color: #fff; pointer-events: none;
+                transition: transform 0.4s cubic-bezier(0.16,1,0.3,1), opacity 0.4s;
+                opacity: 0;
+            `;
+            document.body.appendChild(toast);
+        }
+
+        const icon = connected ? '\uD83C\uDFAE' : '\u274C'; // gamepad / X emoji
+        toast.innerHTML = `<span style="font-size:1.4rem;">${icon}</span>
+            <span><strong>${connected ? name : 'Controller'}</strong> ${connected ? 'connected' : 'disconnected'}</span>`;
+
+        // Slide in
+        requestAnimationFrame(() => {
+            toast.style.transform = 'translateX(-50%) translateY(0)';
+            toast.style.opacity = '1';
+        });
+
+        // Slide out after 3s
+        clearTimeout(this._notifTimer);
+        this._notifTimer = setTimeout(() => {
+            toast.style.transform = 'translateX(-50%) translateY(80px)';
+            toast.style.opacity = '0';
+        }, 3000);
     }
 
     hideAll() {

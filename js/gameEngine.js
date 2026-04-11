@@ -402,13 +402,13 @@ export class GameEngine {
             activePlayer.facing = ctrl.move.x > 0 ? 1 : ctrl.move.x < 0 ? -1 : activePlayer.facing;
         }
 
-        // Shoot
+        // Shoot (hold to charge, release to fire)
         if (ctrl.actions.shootHeld && activePlayer.hasBall && !this.isShooting) {
             this.isShooting = true;
             this.shotCharge = 0;
             this.shotReleased = false;
         }
-        if (this.isShooting && !ctrl.actions.shootHeld && !this.shotReleased) {
+        if (this.isShooting && ctrl.actions.shootReleased && !this.shotReleased) {
             this.shotReleased = true;
             this._releaseShot(activePlayer, this.shotCharge);
             this.isShooting = false;
@@ -565,6 +565,7 @@ export class GameEngine {
                 if (Math.random() < stealChance) {
                     opp.hasBall = false;
                     this._giveBall(defender);
+                    this.controls.vibrateSteal();
                     // Switch possession
                     const gs = this.gameState;
                     gs.possession = defender.team;
@@ -589,6 +590,7 @@ export class GameEngine {
                 );
                 this.ball.userData.isShot = false;
                 this.ball.userData.isFree = true;
+                this.controls.vibrateBlock();
             }
         }
     }
@@ -745,6 +747,7 @@ export class GameEngine {
         gs.lastScorer = scoringTeam;
         gs.justScored = true;
         gs.justScoredTimer = 2;
+        this.controls.vibrateScore();
 
         if (this.onScoreCallback) {
             this.onScoreCallback(gs.homeScore, gs.awayScore, scoringTeam, points);

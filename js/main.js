@@ -21,6 +21,11 @@ class App {
     }
 
     _init() {
+        // Gamepad connection notification
+        this.engine.controls.onGamepadChange = (connected, name) => {
+            this.ui.showGamepadNotification(connected, name);
+        };
+
         // Start the render loop
         this._loop(0);
 
@@ -53,17 +58,76 @@ class App {
                 this.ui.showShotMeter(false, 0);
             }
 
-            // Action hints
+            // Action hints – adapt to input method
             if (activePlayer) {
+                const ctrl = this.engine.controls;
+                const gp = ctrl.gamepadConnected;
+                const mobile = ctrl.isMobile;
                 if (activePlayer.hasBall) {
-                    this.ui.setActionHint(this.engine.controls.isMobile ? 'SHOOT / PASS' : 'SPACE: Shoot | E: Pass | Q: Switch');
+                    this.ui.setActionHint(
+                        mobile  ? 'SHOOT / PASS' :
+                        gp      ? 'A: Shoot | B: Pass | X: Switch | Y: Steal' :
+                                  'SPACE: Shoot | E: Pass | Q: Switch'
+                    );
                 } else {
-                    this.ui.setActionHint(this.engine.controls.isMobile ? 'SWITCH / STEAL' : 'SPACE: Block | F: Steal | Q: Switch');
+                    this.ui.setActionHint(
+                        mobile  ? 'SWITCH / STEAL' :
+                        gp      ? 'A: Block | Y: Steal | X: Switch | RT: Sprint' :
+                                  'SPACE: Block | F: Steal | Q: Switch'
+                    );
                 }
             }
         } else {
+            // Poll controls even in menus so gamepad can navigate
+            this.engine.controls.update();
+            this._handleMenuGamepad();
+
             // Render idle background
             this.engine.renderIdle();
+        }
+    }
+
+    /**
+     * Let the gamepad navigate menus: confirm (A), cancel (B), and
+     * d-pad / stick to move focus between buttons.
+     */
+    _handleMenuGamepad() {
+        const ctrl = this.engine.controls;
+        if (!ctrl.gamepadConnected) return;
+
+        // Confirm = click the focused / primary button
+        if (ctrl.actions.confirm) {
+            const focused = document.activeElement;
+            if (focused && (focused.tagName === 'BUTTON' || focused.tagName === 'SELECT')) {
+                focused.click();
+                return;
+            }
+            // Fallback: click the visible primary button
+            const primary = document.querySelector('.screen:not(.hidden) .menu-btn.primary:not([disabled])');
+            if (primary) { primary.click(); return; }
+            const first = document.querySelector('.screen:not(.hidden) .menu-btn:not([disabled])');
+            if (first) { first.click(); return; }
+        }
+
+        // Cancel = click visible Back button
+        if (ctrl.actions.cancel) {
+            const back = document.querySelector('.screen:not(.hidden) [id*="back"]');
+            if (back) { back.click(); return; }
+        }
+
+        // D-pad / stick navigation among buttons within current screen
+        if (ctrl.actions.menuDown || ctrl.actions.menuUp) {
+            const screen = document.querySelector('.screen:not(.hidden)');
+            if (!screen) return;
+            const btns = [...screen.querySelectorAll('button:not([disabled]), .team-card, .player-card, select')];
+            if (btns.length === 0) return;
+
+            const active = document.activeElement;
+            let idx = btns.indexOf(active);
+            if (idx < 0) idx = 0;
+            else idx += ctrl.actions.menuDown ? 1 : -1;
+            idx = ((idx % btns.length) + btns.length) % btns.length;
+            btns[idx].focus();
         }
     }
 
@@ -107,7 +171,6 @@ class App {
 
     _showSeasonScreen() {
         if (this.season.isSeasonOver() && !this.season.inPlayoffs) {
-            // Season over - go to playoffs
             this.season.startPlayoffs();
             this._showPlayoffScreen();
             return;
@@ -143,11 +206,9 @@ class App {
     }
 
     _playNextSeasonGame() {
-        // Advance and simulate non-human games
         const game = this.season.advanceToNextHumanGame();
 
         if (!game) {
-            // Season over
             if (!this.season.inPlayoffs) {
                 this.season.startPlayoffs();
                 this._showPlayoffScreen();
@@ -185,7 +246,6 @@ class App {
         }
 
         if (!this.season.isHumanGame(game)) {
-            // Simulate
             this.season.simulatePlayoffGame(game);
             this._showPlayoffScreen();
             return;
@@ -270,7 +330,6 @@ class App {
                 ]
             );
         };
-
     }
 }
 
