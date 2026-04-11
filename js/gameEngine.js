@@ -1006,6 +1006,10 @@ export class GameEngine {
             if (Math.abs(p.moveX) > 0.01 || Math.abs(p.moveZ) > 0.01) {
                 const angle = Math.atan2(p.moveX, p.moveZ);
                 p.model.rotation.y = angle;
+                // Save speed before reset so animation can use it
+                p.lastSpeed = Math.sqrt(p.moveX * p.moveX + p.moveZ * p.moveZ) / dt;
+            } else {
+                p.lastSpeed = 0;
             }
 
             // Reset move
@@ -1033,9 +1037,8 @@ export class GameEngine {
 
     _updateModels(dt) {
         for (const p of this.players) {
-            const speed = Math.sqrt(p.moveX ** 2 + p.moveZ ** 2) / dt;
             animatePlayer(p.model, {
-                speed: speed,
+                speed: p.lastSpeed || 0,
                 hasBall: p.hasBall,
                 isShooting: this.isShooting && p.isControlled,
                 shootCharge: this.shotCharge,
