@@ -28,9 +28,12 @@ export class Controls {
             shootHeld: false,    // held down
             shootReleased: false,// just released
             pass: false,
+            lobPass: false,      // lob / alley-oop pass
             switchPlayer: false,
             sprint: false,
             steal: false,
+            crossover: false,    // dribble move / crossover
+            defStance: false,    // defensive stance (held)
             pause: false,
             confirm: false,      // A / Enter – for menus
             cancel: false,       // B / Escape – for menus
@@ -41,6 +44,7 @@ export class Controls {
         };
         this._prevActions = {};
         this._prevShootHeld = false;
+        this._shootPressTime = 0;  // tracks how long shoot was held (for pump fake detection)
 
         // Vibration queue
         this._vibrationQueue = [];
@@ -63,6 +67,7 @@ export class Controls {
     _setupKeyboard() {
         const gameKeys = new Set([
             'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyF',
+            'KeyR', 'KeyC', 'KeyX',
             'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown',
             'ArrowLeft', 'ArrowRight', 'Escape', 'Enter',
         ]);
@@ -277,9 +282,12 @@ export class Controls {
 
         if (this.keys['Space'])                           this.actions.shootHeld = true;
         if (this.keys['KeyE'])                            this.actions.pass = true;
+        if (this.keys['KeyR'])                            this.actions.lobPass = true;
         if (this.keys['KeyQ'])                            this.actions.switchPlayer = true;
         if (this.keys['ShiftLeft'] || this.keys['ShiftRight']) this.actions.sprint = true;
         if (this.keys['KeyF'])                            this.actions.steal = true;
+        if (this.keys['KeyC'])                            this.actions.crossover = true;
+        if (this.keys['KeyX'])                            this.actions.defStance = true;
         if (this.keys['Escape'])                          { this.actions.pause = true; this.actions.cancel = true; }
         if (this.keys['Enter'])                           this.actions.confirm = true;
 
@@ -313,12 +321,15 @@ export class Controls {
         if (this._gpPressed(gp, Controls.GP.Y))  this.actions.steal = true;       // Y = Steal
 
         // ── Bumpers ──
-        if (this._gpPressed(gp, Controls.GP.LB)) this.actions.switchPlayer = true;// LB = also switch
-        if (this._gpPressed(gp, Controls.GP.RB)) this.actions.pass = true;        // RB = also pass (icon prompt)
+        if (this._gpPressed(gp, Controls.GP.LB)) this.actions.switchPlayer = true;// LB = switch
+        if (this._gpPressed(gp, Controls.GP.RB)) this.actions.lobPass = true;     // RB = lob/alley-oop pass
 
         // ── Triggers ──
         if (this._gpPressed(gp, Controls.GP.RT)) this.actions.sprint = true;      // RT = Sprint
-        if (this._gpPressed(gp, Controls.GP.LT)) this.actions.shootHeld = true;   // LT = alternate shoot
+        if (this._gpPressed(gp, Controls.GP.LT)) this.actions.defStance = true;   // LT = Defensive stance
+
+        // ── Stick clicks ──
+        if (this._gpPressed(gp, Controls.GP.R3)) this.actions.crossover = true;   // R3 = Crossover
 
         // ── D-pad → movement + menu navigation ──
         if (this._gpPressed(gp, Controls.GP.DPAD_UP))    { this.move.z -= 1; this.actions.menuUp = true; }
@@ -365,10 +376,19 @@ export class Controls {
         // shootReleased = just let go this frame
         this.actions.shootReleased = !this.actions.shootHeld && this._prevShootHeld;
 
+        // Track how long shoot has been held (for pump fake: very short press)
+        if (this.actions.shootHeld) {
+            this._shootPressTime += 0.016; // ~1 frame at 60fps
+        } else {
+            this._shootPressTime = 0;
+        }
+
         // One-shot actions: suppress if already held last frame
         if (this._prevActions.pass)         this.actions.pass = false;
+        if (this._prevActions.lobPass)      this.actions.lobPass = false;
         if (this._prevActions.switchPlayer) this.actions.switchPlayer = false;
         if (this._prevActions.steal)        this.actions.steal = false;
+        if (this._prevActions.crossover)    this.actions.crossover = false;
         if (this._prevActions.pause)        this.actions.pause = false;
         if (this._prevActions.confirm)      this.actions.confirm = false;
         if (this._prevActions.cancel)       this.actions.cancel = false;

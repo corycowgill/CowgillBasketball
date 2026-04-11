@@ -65,17 +65,19 @@ class App {
                 const mobile = ctrl.isMobile;
                 if (activePlayer.hasBall) {
                     this.ui.setActionHint(
-                        mobile  ? 'SHOOT / PASS' :
-                        gp      ? 'A: Shoot | B: Pass | X: Switch | Y: Steal' :
-                                  'SPACE: Shoot | E: Pass | Q: Switch'
+                        mobile  ? 'SHOOT / PASS / LOB' :
+                        gp      ? 'A: Shoot | B: Pass | RB: Lob | R3: Cross' :
+                                  'SPACE: Shoot | E: Pass | R: Lob | C: Cross'
                     );
                 } else {
                     this.ui.setActionHint(
                         mobile  ? 'SWITCH / STEAL' :
-                        gp      ? 'A: Block | Y: Steal | X: Switch | RT: Sprint' :
-                                  'SPACE: Block | F: Steal | Q: Switch'
+                        gp      ? 'LT: Def Stance | Y: Steal | X: Switch' :
+                                  'X: Def Stance | F: Steal | Q: Switch'
                     );
                 }
+                // Stamina bar
+                this.ui.updateStamina(activePlayer.stamina || 100);
             }
         } else {
             // Poll controls even in menus so gamepad can navigate
@@ -329,6 +331,11 @@ class App {
                     }
                 ]
             );
+        };
+
+        // Shot feedback popup
+        this.engine.onShotFeedbackCallback = (type, timing, contest, quality) => {
+            this.ui.showShotFeedback(type, timing, contest, quality);
         };
     }
 }

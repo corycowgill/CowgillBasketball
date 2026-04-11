@@ -383,10 +383,14 @@ canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed;
                 <div class="control-section">
                     <h3>KEYBOARD</h3>
                     <div class="control-row"><span class="key">WASD / Arrows</span><span>Move Player</span></div>
-                    <div class="control-row"><span class="key">SPACE</span><span>Shoot / Block / Jump</span></div>
-                    <div class="control-row"><span class="key">E</span><span>Pass</span></div>
+                    <div class="control-row"><span class="key">SPACE (hold)</span><span>Shoot (charge &amp; release)</span></div>
+                    <div class="control-row"><span class="key">SPACE (tap)</span><span>Pump Fake</span></div>
+                    <div class="control-row"><span class="key">E</span><span>Pass (aim with WASD)</span></div>
+                    <div class="control-row"><span class="key">R</span><span>Lob Pass / Alley-Oop</span></div>
+                    <div class="control-row"><span class="key">C</span><span>Crossover / Dribble Move</span></div>
                     <div class="control-row"><span class="key">Q</span><span>Switch Player</span></div>
-                    <div class="control-row"><span class="key">SHIFT</span><span>Sprint</span></div>
+                    <div class="control-row"><span class="key">SHIFT</span><span>Sprint (drains stamina)</span></div>
+                    <div class="control-row"><span class="key">X</span><span>Defensive Stance</span></div>
                     <div class="control-row"><span class="key">F</span><span>Steal</span></div>
                 </div>
                 <div class="control-section">
@@ -394,14 +398,16 @@ canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed;
                     <div class="control-row"><span class="key">Left Stick</span><span>Move Player</span></div>
                     <div class="control-row"><span class="key">D-Pad</span><span>Move / Menu Nav</span></div>
                     <div class="control-row"><span class="key">Right Stick</span><span>Aim Shots</span></div>
-                    <div class="control-row"><span class="key">A (hold)</span><span>Shoot / Block</span></div>
-                    <div class="control-row"><span class="key">B / RB</span><span>Pass</span></div>
+                    <div class="control-row"><span class="key">A (hold)</span><span>Shoot (charge &amp; release)</span></div>
+                    <div class="control-row"><span class="key">A (tap)</span><span>Pump Fake / Block</span></div>
+                    <div class="control-row"><span class="key">B</span><span>Pass (aim with stick)</span></div>
+                    <div class="control-row"><span class="key">RB</span><span>Lob Pass / Alley-Oop</span></div>
+                    <div class="control-row"><span class="key">R3 (stick click)</span><span>Crossover</span></div>
                     <div class="control-row"><span class="key">X / LB</span><span>Switch Player</span></div>
                     <div class="control-row"><span class="key">Y</span><span>Steal</span></div>
-                    <div class="control-row"><span class="key">RT</span><span>Sprint</span></div>
-                    <div class="control-row"><span class="key">LT</span><span>Alt Shoot</span></div>
+                    <div class="control-row"><span class="key">RT</span><span>Sprint (drains stamina)</span></div>
+                    <div class="control-row"><span class="key">LT</span><span>Defensive Stance</span></div>
                     <div class="control-row"><span class="key">Start</span><span>Pause</span></div>
-                    <div class="control-row"><span class="key">Back</span><span>Cancel / Back</span></div>
                 </div>
                 <div class="control-section">
                     <h3>TOUCH (MOBILE)</h3>
@@ -413,9 +419,11 @@ canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed;
             </div>
             <div class="gameplay-tips">
                 <h3>GAMEPLAY</h3>
-                <p>Score 2 points from inside the arc, 3 points from beyond it.</p>
-                <p>Hold SHOOT to charge your shot - release at the peak for best accuracy!</p>
-                <p>A shot meter appears when shooting - green zone means a good release.</p>
+                <p>Score 2 points inside the arc, 3 points beyond it. Layups and dunks near the basket are high-percentage!</p>
+                <p>Hold SHOOT to charge, release in the green zone. Quick tap = pump fake to freeze defenders.</p>
+                <p>Use crossovers to blow past defenders. Aim your passes to pick specific teammates.</p>
+                <p>Lob pass to a teammate near the hoop for an alley-oop! Sprint drains stamina - manage it wisely.</p>
+                <p>On defense, hold Def Stance for better positioning. Dribbling into a defender can cause a turnover!</p>
             </div>
             <button class="menu-btn" id="btn-back-howto">BACK</button>
         </div>
@@ -618,6 +626,7 @@ canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed;
             </div>
         </div>
     </div>
+
 
 
 
@@ -2055,9 +2064,12 @@ class Controls {
             shootHeld: false,    // held down
             shootReleased: false,// just released
             pass: false,
+            lobPass: false,      // lob / alley-oop pass
             switchPlayer: false,
             sprint: false,
             steal: false,
+            crossover: false,    // dribble move / crossover
+            defStance: false,    // defensive stance (held)
             pause: false,
             confirm: false,      // A / Enter – for menus
             cancel: false,       // B / Escape – for menus
@@ -2068,6 +2080,7 @@ class Controls {
         };
         this._prevActions = {};
         this._prevShootHeld = false;
+        this._shootPressTime = 0;  // tracks how long shoot was held (for pump fake detection)
 
         // Vibration queue
         this._vibrationQueue = [];
@@ -2090,6 +2103,7 @@ class Controls {
     _setupKeyboard() {
         const gameKeys = new Set([
             'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyF',
+            'KeyR', 'KeyC', 'KeyX',
             'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown',
             'ArrowLeft', 'ArrowRight', 'Escape', 'Enter',
         ]);
@@ -2304,9 +2318,12 @@ class Controls {
 
         if (this.keys['Space'])                           this.actions.shootHeld = true;
         if (this.keys['KeyE'])                            this.actions.pass = true;
+        if (this.keys['KeyR'])                            this.actions.lobPass = true;
         if (this.keys['KeyQ'])                            this.actions.switchPlayer = true;
         if (this.keys['ShiftLeft'] || this.keys['ShiftRight']) this.actions.sprint = true;
         if (this.keys['KeyF'])                            this.actions.steal = true;
+        if (this.keys['KeyC'])                            this.actions.crossover = true;
+        if (this.keys['KeyX'])                            this.actions.defStance = true;
         if (this.keys['Escape'])                          { this.actions.pause = true; this.actions.cancel = true; }
         if (this.keys['Enter'])                           this.actions.confirm = true;
 
@@ -2340,12 +2357,15 @@ class Controls {
         if (this._gpPressed(gp, Controls.GP.Y))  this.actions.steal = true;       // Y = Steal
 
         // ── Bumpers ──
-        if (this._gpPressed(gp, Controls.GP.LB)) this.actions.switchPlayer = true;// LB = also switch
-        if (this._gpPressed(gp, Controls.GP.RB)) this.actions.pass = true;        // RB = also pass (icon prompt)
+        if (this._gpPressed(gp, Controls.GP.LB)) this.actions.switchPlayer = true;// LB = switch
+        if (this._gpPressed(gp, Controls.GP.RB)) this.actions.lobPass = true;     // RB = lob/alley-oop pass
 
         // ── Triggers ──
         if (this._gpPressed(gp, Controls.GP.RT)) this.actions.sprint = true;      // RT = Sprint
-        if (this._gpPressed(gp, Controls.GP.LT)) this.actions.shootHeld = true;   // LT = alternate shoot
+        if (this._gpPressed(gp, Controls.GP.LT)) this.actions.defStance = true;   // LT = Defensive stance
+
+        // ── Stick clicks ──
+        if (this._gpPressed(gp, Controls.GP.R3)) this.actions.crossover = true;   // R3 = Crossover
 
         // ── D-pad → movement + menu navigation ──
         if (this._gpPressed(gp, Controls.GP.DPAD_UP))    { this.move.z -= 1; this.actions.menuUp = true; }
@@ -2392,10 +2412,19 @@ class Controls {
         // shootReleased = just let go this frame
         this.actions.shootReleased = !this.actions.shootHeld && this._prevShootHeld;
 
+        // Track how long shoot has been held (for pump fake: very short press)
+        if (this.actions.shootHeld) {
+            this._shootPressTime += 0.016; // ~1 frame at 60fps
+        } else {
+            this._shootPressTime = 0;
+        }
+
         // One-shot actions: suppress if already held last frame
         if (this._prevActions.pass)         this.actions.pass = false;
+        if (this._prevActions.lobPass)      this.actions.lobPass = false;
         if (this._prevActions.switchPlayer) this.actions.switchPlayer = false;
         if (this._prevActions.steal)        this.actions.steal = false;
+        if (this._prevActions.crossover)    this.actions.crossover = false;
         if (this._prevActions.pause)        this.actions.pause = false;
         if (this._prevActions.confirm)      this.actions.confirm = false;
         if (this._prevActions.cancel)       this.actions.cancel = false;
@@ -2838,6 +2867,8 @@ class GameEngine {
             awayQuarterFouls: 0,
             // Backcourt tracking
             ballCrossedHalf: false,
+            // Fast break
+            fastBreakTimer: 0,
         };
 
         // Build court
@@ -3115,6 +3146,9 @@ class GameEngine {
             return;
         }
 
+        // Fast break timer
+        if (gs.fastBreakTimer > 0) gs.fastBreakTimer -= dt;
+
         // --- Human input ---
         this._handleHumanInput(dt);
 
@@ -3122,9 +3156,9 @@ class GameEngine {
         this.ai.update(this.players, this.ball, {
             possession: gs.possession,
             attackDir: gs.attackDir,
-            offenseStrategy: gs.offenseStrategy,
+            offenseStrategy: gs.fastBreakTimer > 0 ? 'fastbreak' : gs.offenseStrategy,
             defenseStrategy: gs.defenseStrategy,
-            pace: gs.pace,
+            pace: gs.fastBreakTimer > 0 ? 'fast' : gs.pace,
             shotClock: gs.shotClock,
         }, dt);
 
@@ -3185,18 +3219,53 @@ class GameEngine {
         const activePlayer = this.players.find(p => p.isControlled);
         if (!activePlayer) return;
 
-        // Movement
-        const speed = ctrl.actions.sprint ? 18 : 12;
-        const speedMult = activePlayer.stats.speed / 75;
-        activePlayer.moveX = ctrl.move.x * speed * speedMult * dt;
-        activePlayer.moveZ = ctrl.move.z * speed * speedMult * dt;
+        // --- Stamina ---
+        if (!activePlayer.stamina && activePlayer.stamina !== 0) activePlayer.stamina = 100;
+        const isSprinting = ctrl.actions.sprint && activePlayer.stamina > 5;
+        if (isSprinting) {
+            activePlayer.stamina = Math.max(0, activePlayer.stamina - 25 * dt);
+        } else {
+            const isMoving = Math.abs(ctrl.move.x) > 0.1 || Math.abs(ctrl.move.z) > 0.1;
+            activePlayer.stamina = Math.min(100, activePlayer.stamina + (isMoving ? 12 : 20) * dt);
+        }
+
+        // --- Movement ---
+        const baseSpeed = isSprinting ? 18 : 12;
+        const staminaMult = activePlayer.stamina < 20 ? 0.75 : 1.0;
+        const speedMult = (activePlayer.stats.speed / 75) * staminaMult;
+
+        // Defensive stance: slower forward, better lateral
+        const onDefense = activePlayer.team !== this.gameState.possession;
+        if (ctrl.actions.defStance && onDefense) {
+            activePlayer.inDefStance = true;
+            activePlayer.moveX = ctrl.move.x * baseSpeed * 0.6 * speedMult * dt;
+            activePlayer.moveZ = ctrl.move.z * baseSpeed * 0.6 * speedMult * dt;
+        } else {
+            activePlayer.inDefStance = false;
+            activePlayer.moveX = ctrl.move.x * baseSpeed * speedMult * dt;
+            activePlayer.moveZ = ctrl.move.z * baseSpeed * speedMult * dt;
+        }
+
+        // Crossover speed burst
+        if (activePlayer._crossoverTimer > 0) {
+            activePlayer.moveX *= 1.4;
+            activePlayer.moveZ *= 1.4;
+            activePlayer._crossoverTimer -= dt;
+        }
 
         // Facing direction
         if (ctrl.move.x !== 0 || ctrl.move.z !== 0) {
             activePlayer.facing = ctrl.move.x > 0 ? 1 : ctrl.move.x < 0 ? -1 : activePlayer.facing;
         }
 
-        // Shoot (hold to charge, release to fire)
+        // --- Crossover / dribble move ---
+        if (ctrl.actions.crossover && activePlayer.hasBall && !activePlayer._crossoverCooldown) {
+            activePlayer._crossoverTimer = 0.3;  // speed burst duration
+            activePlayer._crossoverCooldown = true;
+            setTimeout(() => { activePlayer._crossoverCooldown = false; }, 1200);
+        }
+
+        // --- Shoot (hold to charge, release to fire) ---
         if (ctrl.actions.shootHeld && activePlayer.hasBall && !this.isShooting) {
             this.isShooting = true;
             this.shotCharge = 0;
@@ -3204,8 +3273,14 @@ class GameEngine {
         }
         if (this.isShooting && ctrl.actions.shootReleased && !this.shotReleased) {
             this.shotReleased = true;
-            this._releaseShot(activePlayer, this.shotCharge);
-            this.isShooting = false;
+            // Pump fake: if released very quickly (< 0.12s), fake the shot
+            if (ctrl._shootPressTime < 0.12 && ctrl._shootPressTime > 0) {
+                this.isShooting = false;
+                this._pumpFake(activePlayer);
+            } else {
+                this._releaseShot(activePlayer, this.shotCharge);
+                this.isShooting = false;
+            }
         }
 
         // Shoot button for non-ball holders = jump/block
@@ -3214,19 +3289,105 @@ class GameEngine {
             this._tryBlock(activePlayer);
         }
 
-        // Pass
+        // --- Passing ---
         if (ctrl.actions.pass && activePlayer.hasBall) {
-            this._pass(activePlayer);
+            this._directedPass(activePlayer, ctrl);
+        }
+        // Lob / alley-oop pass
+        if (ctrl.actions.lobPass && activePlayer.hasBall) {
+            this._lobPass(activePlayer);
         }
 
-        // Switch player
+        // --- Switch player (nearest to ball, not sequential) ---
         if (ctrl.actions.switchPlayer) {
             this._switchPlayer();
         }
 
-        // Steal
+        // --- Steal (enhanced in def stance) ---
         if (ctrl.actions.steal && !activePlayer.hasBall) {
             this._trySteal(activePlayer);
+        }
+    }
+
+    _pumpFake(player) {
+        // Fake shot animation — nearby defenders may bite
+        playerJump(player.model, 3); // tiny hop
+        const defenders = this.players.filter(p => p.team !== player.team);
+        for (const def of defenders) {
+            const d = dist2D(player.x, player.z, def.x, def.z);
+            if (d < 5) {
+                const biteChance = 0.35 - (def.stats.defense / 1000);
+                if (Math.random() < biteChance) {
+                    playerJump(def.model, 10); // defender bites, jumps
+                }
+            }
+        }
+    }
+
+    _directedPass(fromPlayer, ctrl) {
+        const teammates = this.players.filter(p => p.team === fromPlayer.team && p.id !== fromPlayer.id);
+        if (teammates.length === 0) return;
+
+        // If aiming with right stick or movement keys, pass in that direction
+        const aimX = ctrl.aim.x || ctrl.move.x;
+        const aimZ = ctrl.aim.z || ctrl.move.z;
+        const hasAim = Math.abs(aimX) > 0.2 || Math.abs(aimZ) > 0.2;
+
+        let target;
+        if (hasAim) {
+            // Pass to the teammate closest to the aim direction
+            target = teammates.reduce((best, t) => {
+                const dx = t.x - fromPlayer.x;
+                const dz = t.z - fromPlayer.z;
+                const dist = Math.sqrt(dx * dx + dz * dz) || 1;
+                // Dot product with aim direction (higher = more aligned)
+                const dot = (dx / dist) * aimX + (dz / dist) * aimZ;
+                return dot > (best.dot || -2) ? { player: t, dot } : best;
+            }, { player: teammates[0], dot: -2 });
+            this._passTo(fromPlayer, target.player);
+        } else {
+            // No aim: nearest teammate
+            this._pass(fromPlayer);
+        }
+    }
+
+    _lobPass(fromPlayer) {
+        const gs = this.gameState;
+        const halfL = COURT.LENGTH / 2;
+        const hoopX = gs.attackDir * (halfL - COURT.BACKBOARD_OFFSET) - gs.attackDir * 1;
+
+        // Find teammate nearest to the basket (for alley-oop)
+        const teammates = this.players.filter(p => p.team === fromPlayer.team && p.id !== fromPlayer.id);
+        if (teammates.length === 0) return;
+
+        const target = teammates.reduce((best, t) => {
+            const d = dist2D(t.x, t.z, hoopX, 0);
+            return d < best.dist ? { player: t, dist: d } : best;
+        }, { player: teammates[0], dist: 999 });
+
+        const t = target.player;
+        const dx = t.x - fromPlayer.x;
+        const dz = t.z - fromPlayer.z;
+        const dist = Math.sqrt(dx * dx + dz * dz) || 1;
+        const passSpeed = 15;
+
+        fromPlayer.hasBall = false;
+        this.ball.userData.isHeld = false;
+        this.ball.userData.holder = null;
+        this.ball.userData.isFree = true;
+        this.ball.userData.isShot = false;
+        this.ball.userData.lastTouchedBy = fromPlayer.team;
+
+        this.ball.position.set(fromPlayer.x, 5, fromPlayer.z);
+        this.ball.userData.velocity.set(
+            (dx / dist) * passSpeed,
+            12,  // high lob arc
+            (dz / dist) * passSpeed
+        );
+
+        // If target is close to hoop, they jump for alley-oop
+        if (target.dist < 10) {
+            setTimeout(() => playerJump(t.model, 14), 300);
         }
     }
 
@@ -3259,56 +3420,80 @@ class GameEngine {
     _releaseShot(player, charge) {
         const gs = this.gameState;
         const halfL = COURT.LENGTH / 2;
-        const hoopX = gs.attackDir * (halfL - COURT.BACKBOARD_OFFSET);
+        const hoopX = gs.attackDir * (halfL - COURT.BACKBOARD_OFFSET) - gs.attackDir * 1;
         const hoopY = COURT.RIM_HEIGHT;
 
         const dx = hoopX - player.x;
         const dz = 0 - player.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
 
-        // --- Shot quality ---
-        // Sweet spot: 0.40 - 0.60 (generous enough to be fun)
-        const sweetDist = Math.abs(charge - 0.5);
-        const timing = clamp(1 - sweetDist * 2.5, 0, 1); // 1.0 at perfect, 0 at edges
-
-        // Skill factor
+        // --- Shot type based on distance ---
+        const isLayup = dist < 6;
+        const isDunk = dist < 4 && player.stats.speed > 65 && (player.stats.rebounding > 60 || player.stats.shooting > 70);
         const isThree = dist > COURT.THREE_PT;
+        const isMidRange = !isLayup && !isThree;
+
+        // --- Shot quality ---
+        const sweetDist = Math.abs(charge - 0.5);
+        const timing = clamp(1 - sweetDist * 2.5, 0, 1);
+
         const skillFactor = isThree
             ? player.stats.three / 100
             : player.stats.shooting / 100;
 
-        // Distance only penalises very long shots
-        const distPenalty = Math.max(0, (dist - 15) * 0.008); // kicks in past 15 ft
+        // Layups and dunks are much more accurate
+        const typeBonus = isDunk ? 0.35 : isLayup ? 0.20 : 0;
+
+        // Distance penalty only on long shots
+        const distPenalty = isLayup ? 0 : Math.max(0, (dist - 15) * 0.008);
 
         // Defender contest
         const defenders = this.players.filter(p => p.team !== player.team);
         let contested = 0;
+        let closestDefDist = 99;
         for (const d of defenders) {
             const defDist = dist2D(player.x, player.z, d.x, d.z);
+            if (defDist < closestDefDist) closestDefDist = defDist;
             if (defDist < 3) contested = Math.max(contested, 1 - defDist / 3);
         }
-        const contestPenalty = contested * 0.12;
+        // Dunks are harder to contest
+        const contestPenalty = isDunk ? contested * 0.05 : contested * 0.12;
 
-        // Final quality 0-1  (higher = more accurate)
         const finalQuality = clamp(
-            timing * 0.45 + skillFactor * 0.40 + 0.15 - distPenalty - contestPenalty,
+            timing * 0.40 + skillFactor * 0.35 + typeBonus + 0.15 - distPenalty - contestPenalty,
             0.05, 1
         );
 
         // --- Trajectory ---
-        // Arc height rises with distance so the ball clears the rim from far out
-        const arcHeight = 4 + dist * 0.18;
-        const flightTime = 0.7 + dist * 0.022;
-        const vx = dx / flightTime;
-        const vz = dz / flightTime;
-        // Kinematic: vy so the ball arrives at rim height after flightTime
         const releaseH = player.model.userData.heightScale * 0.85;
-        const vy = (hoopY - releaseH + 0.5 * 32 * (flightTime * flightTime / 4)) / (flightTime / 2)
-                   + arcHeight / flightTime;
+        let arcHeight, flightTime, vx, vz, vy, missAmount;
 
-        // --- Inaccuracy ---
-        // Good shot (quality ~0.8+) barely misses; bad shot (quality ~0.3) misses by a lot
-        const missAmount = (1 - finalQuality) * 3.0;
+        if (isDunk) {
+            // Dunk: fast, flat, high jump
+            flightTime = 0.35;
+            arcHeight = 2;
+            vx = dx / flightTime;
+            vz = dz / flightTime;
+            vy = (hoopY + 1 - releaseH) / flightTime + 8;
+            missAmount = (1 - finalQuality) * 0.8; // Dunks rarely miss
+        } else if (isLayup) {
+            // Layup: quick soft arc
+            flightTime = 0.5;
+            arcHeight = 3;
+            vx = dx / flightTime;
+            vz = dz / flightTime;
+            vy = (hoopY - releaseH + 2) / flightTime + 5;
+            missAmount = (1 - finalQuality) * 1.5;
+        } else {
+            // Jump shot
+            arcHeight = 4 + dist * 0.18;
+            flightTime = 0.7 + dist * 0.022;
+            vx = dx / flightTime;
+            vz = dz / flightTime;
+            vy = (hoopY - releaseH + 0.5 * 32 * (flightTime * flightTime / 4)) / (flightTime / 2)
+                       + arcHeight / flightTime;
+            missAmount = (1 - finalQuality) * 3.0;
+        }
 
         this.ball.userData.isHeld = false;
         this.ball.userData.holder = null;
@@ -3324,12 +3509,21 @@ class GameEngine {
         this.ball.position.set(player.x, releaseH, player.z);
         this.ball.userData.lastTouchedBy = player.team;
 
-        // Track shot distance for 2pt/3pt determination
         this._lastShotDist = dist;
         this._lastShooterTeam = player.team;
 
-        // Jump animation for shooter
-        playerJump(player.model, 10 + charge * 4);
+        // Jump power varies by shot type
+        const jumpPower = isDunk ? 16 : isLayup ? 8 : (10 + charge * 4);
+        playerJump(player.model, jumpPower);
+
+        // --- Shot feedback ---
+        let shotTypeStr = isDunk ? 'DUNK' : isLayup ? 'LAYUP' : isThree ? '3PT' : 'MID-RANGE';
+        let timingStr = timing > 0.85 ? 'Perfect' : timing > 0.6 ? 'Good' : timing > 0.35 ? 'Late' : 'Bad';
+        let contestStr = closestDefDist > 6 ? 'Wide Open' : closestDefDist > 4 ? 'Open' :
+                         closestDefDist > 2 ? 'Contested' : 'Smothered';
+        if (this.onShotFeedbackCallback) {
+            this.onShotFeedbackCallback(shotTypeStr, timingStr, contestStr, finalQuality);
+        }
 
         // Update shot meter callback
         if (this.onShotMeterCallback) {
@@ -3421,6 +3615,7 @@ class GameEngine {
                     gs.attackDir = defender.team === 'home' ? 1 : -1;
                     gs.shotClock = 24;
                     gs.ballCrossedHalf = false;
+                    gs.fastBreakTimer = 4; // trigger fast break
                 } else if (Math.random() < 0.15) {
                     // Failed steal attempt = reaching foul
                     this._callFoul(defender);
@@ -3471,14 +3666,21 @@ class GameEngine {
         const currentActive = this.players.find(p => p.isControlled);
         if (!currentActive) return;
 
-        const homeTeamPlayers = this.players.filter(p => p.team === 'home');
-        const currentIdx = homeTeamPlayers.indexOf(currentActive);
-        const nextIdx = (currentIdx + 1) % homeTeamPlayers.length;
+        const ballPos = this.ball.position;
+        const homeTeamPlayers = this.players.filter(p => p.team === 'home' && p.id !== currentActive.id);
+        if (homeTeamPlayers.length === 0) return;
+
+        // Pick the player nearest to the ball (smart switching like 2K)
+        homeTeamPlayers.sort((a, b) => {
+            const da = dist2D(a.x, a.z, ballPos.x, ballPos.z);
+            const db = dist2D(b.x, b.z, ballPos.x, ballPos.z);
+            return da - db;
+        });
 
         currentActive.isControlled = false;
         currentActive.isHuman = false;
-        homeTeamPlayers[nextIdx].isControlled = true;
-        homeTeamPlayers[nextIdx].isHuman = true;
+        homeTeamPlayers[0].isControlled = true;
+        homeTeamPlayers[0].isHuman = true;
     }
 
     _checkBallPickup() {
@@ -3529,7 +3731,7 @@ class GameEngine {
             p.x = clamp(p.x, -halfL, halfL);
             p.z = clamp(p.z, -halfW, halfW);
 
-            // Player collision (simple)
+            // Player collision + passive turnover when dribbling into defenders
             for (const other of this.players) {
                 if (other.id === p.id) continue;
                 const d = dist2D(p.x, p.z, other.x, other.z);
@@ -3541,6 +3743,24 @@ class GameEngine {
                     p.z += nz * push;
                     other.x -= nx * push;
                     other.z -= nz * push;
+
+                    // Passive strip: ball handler runs into a defender
+                    if (p.hasBall && other.team !== p.team && d < 1.2) {
+                        const inDefStance = other.inDefStance;
+                        const stripChance = (other.stats.defense / 100) * (inDefStance ? 0.04 : 0.015);
+                        if (Math.random() < stripChance) {
+                            p.hasBall = false;
+                            this.ball.userData.isHeld = false;
+                            this.ball.userData.holder = null;
+                            this.ball.userData.isFree = true;
+                            this.ball.userData.lastTouchedBy = p.team;
+                            this.ball.userData.velocity.set(
+                                (Math.random() - 0.5) * 8,
+                                3,
+                                (Math.random() - 0.5) * 8
+                            );
+                        }
+                    }
                 }
             }
 
@@ -4785,6 +5005,53 @@ class UIManager {
         this.hudElements.actionHint.textContent = text;
     }
 
+    updateStamina(value) {
+        let bar = document.getElementById('stamina-bar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'stamina-bar';
+            bar.style.cssText = 'position:fixed;bottom:50px;left:50%;transform:translateX(-50%);width:120px;height:6px;background:rgba(255,255,255,0.15);border-radius:3px;z-index:55;pointer-events:none;';
+            const fill = document.createElement('div');
+            fill.id = 'stamina-fill';
+            fill.style.cssText = 'height:100%;border-radius:3px;transition:width 0.1s;';
+            bar.appendChild(fill);
+            document.body.appendChild(bar);
+        }
+        const fill = document.getElementById('stamina-fill');
+        fill.style.width = value + '%';
+        fill.style.background = value > 50 ? '#4ade80' : value > 20 ? '#fbbf24' : '#ef4444';
+    }
+
+    showShotFeedback(type, timing, contest, quality) {
+        let el = document.getElementById('shot-feedback');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'shot-feedback';
+            el.style.cssText = `
+                position:fixed;top:35%;left:50%;transform:translate(-50%,-50%);
+                text-align:center;z-index:55;pointer-events:none;
+                font-weight:800;letter-spacing:2px;text-transform:uppercase;
+                transition:opacity 0.5s;
+            `;
+            document.body.appendChild(el);
+        }
+
+        const timingColor = timing === 'Perfect' ? '#4ade80' : timing === 'Good' ? '#fbbf24' : '#ef4444';
+        const contestColor = contest === 'Wide Open' ? '#4ade80' : contest === 'Open' ? '#a3e635' :
+                             contest === 'Contested' ? '#fb923c' : '#ef4444';
+
+        el.innerHTML = `
+            <div style="font-size:1.6rem;color:${timingColor};text-shadow:0 2px 8px rgba(0,0,0,0.7);">${timing}</div>
+            <div style="font-size:1rem;color:${contestColor};text-shadow:0 2px 8px rgba(0,0,0,0.7);margin-top:2px;">${contest} ${type}</div>
+        `;
+        el.style.opacity = '1';
+
+        clearTimeout(this._shotFeedbackTimer);
+        this._shotFeedbackTimer = setTimeout(() => {
+            el.style.opacity = '0';
+        }, 1200);
+    }
+
     // === OVERLAY (HALFTIME / GAME OVER) ===
     showOverlay(title, homeTeam, homeScore, awayTeam, awayScore, message, isWin, buttons) {
         this.screens.overlay.classList.remove('hidden');
@@ -4955,17 +5222,19 @@ class App {
                 const mobile = ctrl.isMobile;
                 if (activePlayer.hasBall) {
                     this.ui.setActionHint(
-                        mobile  ? 'SHOOT / PASS' :
-                        gp      ? 'A: Shoot | B: Pass | X: Switch | Y: Steal' :
-                                  'SPACE: Shoot | E: Pass | Q: Switch'
+                        mobile  ? 'SHOOT / PASS / LOB' :
+                        gp      ? 'A: Shoot | B: Pass | RB: Lob | R3: Cross' :
+                                  'SPACE: Shoot | E: Pass | R: Lob | C: Cross'
                     );
                 } else {
                     this.ui.setActionHint(
                         mobile  ? 'SWITCH / STEAL' :
-                        gp      ? 'A: Block | Y: Steal | X: Switch | RT: Sprint' :
-                                  'SPACE: Block | F: Steal | Q: Switch'
+                        gp      ? 'LT: Def Stance | Y: Steal | X: Switch' :
+                                  'X: Def Stance | F: Steal | Q: Switch'
                     );
                 }
+                // Stamina bar
+                this.ui.updateStamina(activePlayer.stamina || 100);
             }
         } else {
             // Poll controls even in menus so gamepad can navigate
@@ -5219,6 +5488,11 @@ class App {
                     }
                 ]
             );
+        };
+
+        // Shot feedback popup
+        this.engine.onShotFeedbackCallback = (type, timing, contest, quality) => {
+            this.ui.showShotFeedback(type, timing, contest, quality);
         };
     }
 }

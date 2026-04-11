@@ -429,6 +429,53 @@ export class UIManager {
         this.hudElements.actionHint.textContent = text;
     }
 
+    updateStamina(value) {
+        let bar = document.getElementById('stamina-bar');
+        if (!bar) {
+            bar = document.createElement('div');
+            bar.id = 'stamina-bar';
+            bar.style.cssText = 'position:fixed;bottom:50px;left:50%;transform:translateX(-50%);width:120px;height:6px;background:rgba(255,255,255,0.15);border-radius:3px;z-index:55;pointer-events:none;';
+            const fill = document.createElement('div');
+            fill.id = 'stamina-fill';
+            fill.style.cssText = 'height:100%;border-radius:3px;transition:width 0.1s;';
+            bar.appendChild(fill);
+            document.body.appendChild(bar);
+        }
+        const fill = document.getElementById('stamina-fill');
+        fill.style.width = value + '%';
+        fill.style.background = value > 50 ? '#4ade80' : value > 20 ? '#fbbf24' : '#ef4444';
+    }
+
+    showShotFeedback(type, timing, contest, quality) {
+        let el = document.getElementById('shot-feedback');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'shot-feedback';
+            el.style.cssText = `
+                position:fixed;top:35%;left:50%;transform:translate(-50%,-50%);
+                text-align:center;z-index:55;pointer-events:none;
+                font-weight:800;letter-spacing:2px;text-transform:uppercase;
+                transition:opacity 0.5s;
+            `;
+            document.body.appendChild(el);
+        }
+
+        const timingColor = timing === 'Perfect' ? '#4ade80' : timing === 'Good' ? '#fbbf24' : '#ef4444';
+        const contestColor = contest === 'Wide Open' ? '#4ade80' : contest === 'Open' ? '#a3e635' :
+                             contest === 'Contested' ? '#fb923c' : '#ef4444';
+
+        el.innerHTML = `
+            <div style="font-size:1.6rem;color:${timingColor};text-shadow:0 2px 8px rgba(0,0,0,0.7);">${timing}</div>
+            <div style="font-size:1rem;color:${contestColor};text-shadow:0 2px 8px rgba(0,0,0,0.7);margin-top:2px;">${contest} ${type}</div>
+        `;
+        el.style.opacity = '1';
+
+        clearTimeout(this._shotFeedbackTimer);
+        this._shotFeedbackTimer = setTimeout(() => {
+            el.style.opacity = '0';
+        }, 1200);
+    }
+
     // === OVERLAY (HALFTIME / GAME OVER) ===
     showOverlay(title, homeTeam, homeScore, awayTeam, awayScore, message, isWin, buttons) {
         this.screens.overlay.classList.remove('hidden');
