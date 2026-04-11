@@ -41,6 +41,8 @@ export function createBall(scene) {
         holder: null,
         isShot: false,
         isFree: false,   // loose ball
+        isOutOfBounds: false, // went out of bounds
+        lastTouchedBy: null,  // team that last touched ball
         shadow: shadow,
         gravity: -32,     // ft/s^2 (realistic)
         bounciness: 0.65,
@@ -116,10 +118,7 @@ function createBallTexture() {
 export function updateBallPhysics(ball, dt, hoops) {
     const data = ball.userData;
 
-    if (data.isHeld) {
-        // Ball follows holder - handled in game engine
-        return;
-    }
+    if (data.isHeld) return;
 
     // Apply gravity
     data.velocity.y += data.gravity * dt;
@@ -141,23 +140,24 @@ export function updateBallPhysics(ball, dt, hoops) {
         data.velocity.z *= data.friction;
         data.angularVel.multiplyScalar(0.9);
 
-        // Stop tiny bounces
         if (Math.abs(data.velocity.y) < 0.5) {
             data.velocity.y = 0;
         }
     }
 
-    // Court boundaries
-    const halfL = 57; // COURT.LENGTH/2 + margin
-    const halfW = 35;
-    if (Math.abs(ball.position.x) > halfL) {
-        ball.position.x = Math.sign(ball.position.x) * halfL;
-        data.velocity.x *= -0.5;
+    // Court boundaries - flag out of bounds instead of bouncing back
+    const halfL = COURT_HALF_L;
+    const halfW = COURT_HALF_W;
+
+    if (ball.position.y < 3) { // Only near ground level
+        if (Math.abs(ball.position.x) > halfL || Math.abs(ball.position.z) > halfW) {
+            data.isOutOfBounds = true;
+        }
     }
-    if (Math.abs(ball.position.z) > halfW) {
-        ball.position.z = Math.sign(ball.position.z) * halfW;
-        data.velocity.z *= -0.5;
-    }
+
+    // Keep ball from going way off screen even when OOB
+    ball.position.x = Math.max(-halfL - 5, Math.min(halfL + 5, ball.position.x));
+    ball.position.z = Math.max(-halfW - 5, Math.min(halfW + 5, ball.position.z));
 
     // Backboard collision
     if (hoops) {
@@ -165,33 +165,37 @@ export function updateBallPhysics(ball, dt, hoops) {
             const rimCenter = hoop.userData.rimCenter;
             const bbX = rimCenter.x - Math.sign(rimCenter.x) * 0.5;
 
-            // Simple backboard check
-            if (Math.abs(ball.position.z) < 3 && Math.abs(ball.position.y - 11) < 2) {
+            // Backboard check (wider and more forgiving)
+            if (Math.abs(ball.position.z) < 3.5 && ball.position.y > 9 && ball.position.y < 13.5) {
                 const dx = ball.position.x - bbX;
-                if (Math.abs(dx) < data.radius + 0.1 && Math.sign(dx) !== Math.sign(rimCenter.x)) {
-                    data.velocity.x *= -0.6;
+                if (Math.abs(dx) < data.radius + 0.12 && Math.sign(dx) !== Math.sign(rimCenter.x)) {
+                    data.velocity.x *= -0.55;
                     ball.position.x = bbX + Math.sign(dx) * (data.radius + 0.15);
-                    data.velocity.y *= 0.85;
+                    data.velocity.y *= 0.8;
                 }
             }
 
-            // Rim collision (simplified)
-            const dist = Math.sqrt(
+            // Rim collision - only deflect if ball is NOT going through the center
+            const distXZ = Math.sqrt(
                 (ball.position.x - rimCenter.x) ** 2 +
                 (ball.position.z - rimCenter.z) ** 2
             );
             const rimR = hoop.userData.rimRadius;
-            if (Math.abs(ball.position.y - rimCenter.y) < 0.5) {
-                if (Math.abs(dist - rimR) < data.radius + 0.08) {
-                    // Bounce off rim
-                    const nx = (ball.position.x - rimCenter.x) / dist;
-                    const nz = (ball.position.z - rimCenter.z) / dist;
+
+            if (Math.abs(ball.position.y - rimCenter.y) < 0.4) {
+                // Ball is at rim level
+                if (distXZ > rimR * 0.55 && distXZ < rimR + data.radius + 0.06) {
+                    // Hitting the rim (not going through center)
+                    const nx = (ball.position.x - rimCenter.x) / (distXZ || 1);
+                    const nz = (ball.position.z - rimCenter.z) / (distXZ || 1);
                     const dot = data.velocity.x * nx + data.velocity.z * nz;
-                    data.velocity.x -= 1.4 * dot * nx;
-                    data.velocity.z -= 1.4 * dot * nz;
-                    data.velocity.y *= 0.7;
-                    data.velocity.x *= 0.75;
-                    data.velocity.z *= 0.75;
+
+                    // Softer bounce - balls that graze the rim should still have a chance
+                    data.velocity.x -= 1.2 * dot * nx;
+                    data.velocity.z -= 1.2 * dot * nz;
+                    data.velocity.y *= 0.65;
+                    data.velocity.x *= 0.8;
+                    data.velocity.z *= 0.8;
                 }
             }
         }
@@ -211,6 +215,10 @@ export function updateBallPhysics(ball, dt, hoops) {
     return data;
 }
 
+// Court dimensions used by ball physics (avoids circular import)
+const COURT_HALF_L = 47; // COURT.LENGTH / 2
+const COURT_HALF_W = 25; // COURT.WIDTH / 2
+
 export function checkScore(ball, hoops) {
     const data = ball.userData;
     if (!data.isShot) return null;
@@ -220,16 +228,23 @@ export function checkScore(ball, hoops) {
         const rimR = hoop.userData.rimRadius;
 
         // Ball must be going down and near rim height
-        if (data.velocity.y < 0 && Math.abs(ball.position.y - rimCenter.y) < 0.6) {
+        // More generous detection window: within 0.8 of rim height (was 0.6)
+        if (data.velocity.y < 0 && Math.abs(ball.position.y - rimCenter.y) < 0.8) {
             const dist = Math.sqrt(
                 (ball.position.x - rimCenter.x) ** 2 +
                 (ball.position.z - rimCenter.z) ** 2
             );
 
-            if (dist < rimR * 0.75) {
-                // SCORE!
+            // SCORE if ball passes through the rim opening
+            // Rim radius is 0.75, ball radius is 0.39
+            // Real rim is 18" diameter, ball is 9.4" - ball fits with room to spare
+            // Use full rim radius for detection (was rimR * 0.75 = too tight)
+            if (dist < rimR) {
                 data.isShot = false;
                 data.isFree = true;
+                // Let ball fall through
+                data.velocity.x *= 0.3;
+                data.velocity.z *= 0.3;
                 return hoop.userData.side;
             }
         }

@@ -44,11 +44,11 @@ export class GameEngine {
     _initThree() {
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x0a0a1a);
-        this.scene.fog = new THREE.Fog(0x0a0a1a, 50, 80);
+        this.scene.fog = new THREE.Fog(0x0a0a1a, 60, 110);
 
-        this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
-        this.camera.position.set(0, 35, 45);
-        this.camera.lookAt(0, 0, 0);
+        this.camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 200);
+        this.camera.position.set(0, 16, 30);
+        this.camera.lookAt(0, 3, 0);
 
         this.renderer = new THREE.WebGLRenderer({
             canvas: this.canvas,
@@ -241,28 +241,69 @@ export class GameEngine {
         this.gameState.shotClock = 24;
         this.gameState.inbound = true;
         this.gameState.inboundTimer = 1.5;
+        this.gameState.ballCrossedHalf = false;
 
         // Give ball to point guard of possessing team
-        const pg = this.players.find(p => p.team === team && p.position === 'PG');
+        const pg = this.players.find(p => p.team === team && p.position === 'PG')
+            || this.players.find(p => p.team === team);
         if (pg) {
             this._giveBall(pg);
         }
 
-        // Position teams for inbound
+        // Position teams for inbound from the baseline
+        this._positionForInbound(team, attackDir);
+    }
+
+    /**
+     * After a made basket the inbounder stands behind the baseline of the
+     * basket that was scored on.  After out-of-bounds / violations the
+     * inbounder stands at the nearest sideline spot.  For simplicity we
+     * always use a baseline inbound from the offensive end.
+     */
+    _positionForInbound(team, attackDir) {
         const dir = attackDir;
         const halfL = COURT.LENGTH / 2;
-        const inboundX = -dir * (halfL - 10);
+        const halfW = COURT.WIDTH / 2;
 
-        this.players.forEach((p, i) => {
-            if (p.team === team) {
-                const idx = this.players.filter(pp => pp.team === team).indexOf(p);
-                p.x = inboundX + dir * (idx * 5);
-                p.z = -10 + idx * 5;
+        // Inbounder at the baseline of the OFFENSIVE end
+        const baselineX = -dir * halfL; // behind their own baseline
+
+        const offensePlayers = this.players.filter(p => p.team === team);
+        const defensePlayers = this.players.filter(p => p.team !== team);
+
+        // Inbounder (player with ball) at baseline
+        offensePlayers.forEach((p, idx) => {
+            if (p.hasBall) {
+                // Inbounder stands just behind the baseline, centred
+                p.x = baselineX;
+                p.z = 0;
             } else {
-                const idx = this.players.filter(pp => pp.team !== team).indexOf(p);
-                p.x = dir * (5 + idx * 5);
-                p.z = -10 + idx * 5;
+                // Teammates spread across the near half
+                const spots = [
+                    { x: -dir * 15, z: -8 },
+                    { x: -dir * 10, z: 8 },
+                    { x: -dir * 20, z: 0 },
+                    { x: -dir * 8, z: -15 },
+                ];
+                const spot = spots[idx % spots.length];
+                p.x = spot.x;
+                p.z = spot.z;
             }
+            p.model.position.set(p.x, 0, p.z);
+        });
+
+        // Defence positions relative to offence
+        defensePlayers.forEach((p, idx) => {
+            const spots = [
+                { x: dir * 8, z: -6 },
+                { x: dir * 8, z: 6 },
+                { x: dir * 15, z: 0 },
+                { x: dir * 5, z: -14 },
+                { x: dir * 12, z: 12 },
+            ];
+            const spot = spots[idx % spots.length];
+            p.x = spot.x;
+            p.z = spot.z;
             p.model.position.set(p.x, 0, p.z);
         });
     }
@@ -275,6 +316,8 @@ export class GameEngine {
         this.ball.userData.holder = player;
         this.ball.userData.isShot = false;
         this.ball.userData.isFree = false;
+        this.ball.userData.isOutOfBounds = false;
+        this.ball.userData.lastTouchedBy = player.team;
         this.ball.userData.velocity.set(0, 0, 0);
     }
 
@@ -372,13 +415,13 @@ export class GameEngine {
             this._handleScore(scoredSide);
         }
 
+        // --- Out of bounds check (before pickup so OOB ball isn't grabbed) ---
+        this._checkOutOfBounds();
+
         // --- Loose ball pickup ---
-        if (this.ball.userData.isFree && !this.ball.userData.isShot) {
+        if (this.ball.userData.isFree && !this.ball.userData.isShot && !this.ball.userData.isOutOfBounds) {
             this._checkBallPickup();
         }
-
-        // --- Out of bounds check (ball on ground near boundary) ---
-        this._checkOutOfBounds();
 
         // --- Backcourt violation check ---
         this._checkBackcourt();
@@ -486,42 +529,49 @@ export class GameEngine {
         const dz = 0 - player.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
 
-        // Sweet spot is narrower: 0.42-0.58 on the charge meter
+        // --- Shot quality ---
+        // Sweet spot: 0.40 - 0.60 (generous enough to be fun)
         const sweetDist = Math.abs(charge - 0.5);
-        const accuracy = Math.max(0, 1 - sweetDist * 4);
+        const timing = clamp(1 - sweetDist * 2.5, 0, 1); // 1.0 at perfect, 0 at edges
 
-        // Shot skill factor
+        // Skill factor
         const isThree = dist > COURT.THREE_PT;
         const skillFactor = isThree
             ? player.stats.three / 100
             : player.stats.shooting / 100;
 
-        // Distance penalty: shots get harder the further out you are
-        const distPenalty = Math.max(0, (dist - 5) * 0.015); // 0 at 5ft, ~0.45 at 35ft
+        // Distance only penalises very long shots
+        const distPenalty = Math.max(0, (dist - 15) * 0.008); // kicks in past 15 ft
 
-        // Calculate shot quality (0-1): timing, skill, and distance all matter
-        const shotQuality = clamp(accuracy * 0.5 + skillFactor * 0.35 - distPenalty + 0.15, 0, 1);
-
-        // Check if defender is contesting the shot
+        // Defender contest
         const defenders = this.players.filter(p => p.team !== player.team);
         let contested = 0;
         for (const d of defenders) {
             const defDist = dist2D(player.x, player.z, d.x, d.z);
             if (defDist < 3) contested = Math.max(contested, 1 - defDist / 3);
         }
-        const contestPenalty = contested * 0.2; // Up to 20% penalty for tight defense
+        const contestPenalty = contested * 0.12;
 
-        const finalQuality = clamp(shotQuality - contestPenalty, 0, 1);
+        // Final quality 0-1  (higher = more accurate)
+        const finalQuality = clamp(
+            timing * 0.45 + skillFactor * 0.40 + 0.15 - distPenalty - contestPenalty,
+            0.05, 1
+        );
 
-        // Trajectory
-        const arcHeight = 6 + dist * 0.15;
-        const flightTime = 0.8 + dist * 0.025;
+        // --- Trajectory ---
+        // Arc height rises with distance so the ball clears the rim from far out
+        const arcHeight = 4 + dist * 0.18;
+        const flightTime = 0.7 + dist * 0.022;
         const vx = dx / flightTime;
         const vz = dz / flightTime;
-        const vy = (hoopY - player.model.userData.heightScale * 0.8 + arcHeight) / flightTime + 0.5 * 32 * flightTime / 2;
+        // Kinematic: vy so the ball arrives at rim height after flightTime
+        const releaseH = player.model.userData.heightScale * 0.85;
+        const vy = (hoopY - releaseH + 0.5 * 32 * (flightTime * flightTime / 4)) / (flightTime / 2)
+                   + arcHeight / flightTime;
 
-        // Inaccuracy: bad shots miss more, and a random factor can cause even good shots to rim out
-        const missAmount = (1 - finalQuality) * 6 + (1 - skillFactor) * 1.5;
+        // --- Inaccuracy ---
+        // Good shot (quality ~0.8+) barely misses; bad shot (quality ~0.3) misses by a lot
+        const missAmount = (1 - finalQuality) * 3.0;
 
         this.ball.userData.isHeld = false;
         this.ball.userData.holder = null;
@@ -534,7 +584,8 @@ export class GameEngine {
         );
 
         player.hasBall = false;
-        this.ball.position.set(player.x, player.model.userData.heightScale * 0.9, player.z);
+        this.ball.position.set(player.x, releaseH, player.z);
+        this.ball.userData.lastTouchedBy = player.team;
 
         // Track shot distance for 2pt/3pt determination
         this._lastShotDist = dist;
@@ -808,24 +859,42 @@ export class GameEngine {
     }
 
     _updateCamera(dt) {
-        // Follow the ball with smooth camera
-        const target = this.ball.position;
-        const controlledPlayer = this.players.find(p => p.isControlled);
+        // Broadcast-style camera: follows the play from one sideline,
+        // smoothly panning left/right and gently adjusting height.
 
-        // Camera position: elevated side view following the action
-        let targetX = target.x * 0.3;
-        let targetZ = 0;
+        const ball = this.ball.position;
+        const active = this.players.find(p => p.isControlled);
 
-        if (controlledPlayer) {
-            targetX = (target.x + controlledPlayer.x) / 2 * 0.3;
-        }
+        // Focus point = weighted average of ball and active player
+        const focusX = active
+            ? ball.x * 0.55 + active.x * 0.45
+            : ball.x;
+        const focusZ = active
+            ? ball.z * 0.2
+            : 0;
 
-        const camX = this.camera.position.x + (targetX - this.camera.position.x) * 2 * dt;
-        const camY = 28 + Math.abs(target.x) * 0.1;
-        const camZ = 38;
+        // Camera sits on the sideline (positive Z), looking across the court
+        const camHeight = 16 + Math.abs(focusX) * 0.04;  // slight rise at ends
+        const camDepth = 30;  // distance from center along Z axis
 
-        this.camera.position.set(camX, camY, camZ);
-        this.camera.lookAt(targetX, 2, 0);
+        // Target camera position
+        const goalX = focusX * 0.75;  // pan with action but don't go 1:1
+        const goalY = camHeight;
+        const goalZ = camDepth;
+
+        // Smooth follow (higher = snappier)
+        const smooth = 3.0 * dt;
+        const cx = this.camera.position.x + (goalX - this.camera.position.x) * smooth;
+        const cy = this.camera.position.y + (goalY - this.camera.position.y) * smooth;
+        const cz = this.camera.position.z + (goalZ - this.camera.position.z) * smooth;
+
+        this.camera.position.set(cx, cy, cz);
+
+        // Look at the action, slightly above the floor
+        const lookX = focusX * 0.7;
+        const lookY = 3;
+        const lookZ = focusZ * 0.3;
+        this.camera.lookAt(lookX, lookY, lookZ);
     }
 
     _handleScore(side) {
@@ -877,17 +946,30 @@ export class GameEngine {
 
     _checkOutOfBounds() {
         const gs = this.gameState;
-        const ballPos = this.ball.position;
         const halfL = COURT.LENGTH / 2;
         const halfW = COURT.WIDTH / 2;
 
-        // Only check when ball is held and near ground level
+        // 1) Player carrying the ball stepped out of bounds
         const holder = this.players.find(p => p.hasBall);
-        if (!holder) return;
+        if (holder) {
+            if (Math.abs(holder.x) > halfL || Math.abs(holder.z) > halfW) {
+                const otherTeam = holder.team === 'home' ? 'away' : 'home';
+                const newDir = otherTeam === 'home' ? 1 : -1;
+                this._setupPossession(otherTeam, newDir);
+                return;
+            }
+        }
 
-        // Player stepped out of bounds
-        if (Math.abs(holder.x) > halfL || Math.abs(holder.z) > halfW) {
-            const otherTeam = holder.team === 'home' ? 'away' : 'home';
+        // 2) Loose ball went out of bounds (flagged by ball physics)
+        const data = this.ball.userData;
+        if (data.isOutOfBounds && !data.isHeld) {
+            data.isOutOfBounds = false;
+            data.isShot = false;
+            data.isFree = false;
+
+            // Possession goes to the team that did NOT last touch the ball
+            const lastTeam = data.lastTouchedBy || gs.possession;
+            const otherTeam = lastTeam === 'home' ? 'away' : 'home';
             const newDir = otherTeam === 'home' ? 1 : -1;
             this._setupPossession(otherTeam, newDir);
         }
@@ -985,15 +1067,15 @@ export class GameEngine {
     }
 
     renderIdle() {
-        // Render a spinning court view for menus
+        // Render a slowly orbiting court view for menus
         if (!this.scene.children.length) {
             createCourt(this.scene);
             createHoop(this.scene, 'left');
             createHoop(this.scene, 'right');
         }
-        const t = Date.now() * 0.0003;
-        this.camera.position.set(Math.cos(t) * 50, 25, Math.sin(t) * 50);
-        this.camera.lookAt(0, 3, 0);
+        const t = Date.now() * 0.00025;
+        this.camera.position.set(Math.cos(t) * 42, 18, Math.sin(t) * 42);
+        this.camera.lookAt(0, 2, 0);
         this.renderer.render(this.scene, this.camera);
     }
 }
