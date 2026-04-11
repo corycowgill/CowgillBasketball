@@ -94,6 +94,13 @@ export class GameEngine {
             inboundTimer: 2,
             justScored: false,
             justScoredTimer: 0,
+            // Foul tracking
+            homeFouls: 0,
+            awayFouls: 0,
+            homeQuarterFouls: 0,
+            awayQuarterFouls: 0,
+            // Backcourt tracking
+            ballCrossedHalf: false,
         };
 
         // Build court
@@ -338,6 +345,7 @@ export class GameEngine {
             offenseStrategy: gs.offenseStrategy,
             defenseStrategy: gs.defenseStrategy,
             pace: gs.pace,
+            shotClock: gs.shotClock,
         }, dt);
 
         // --- Process AI actions ---
@@ -368,6 +376,12 @@ export class GameEngine {
         if (this.ball.userData.isFree && !this.ball.userData.isShot) {
             this._checkBallPickup();
         }
+
+        // --- Out of bounds check (ball on ground near boundary) ---
+        this._checkOutOfBounds();
+
+        // --- Backcourt violation check ---
+        this._checkBackcourt();
 
         // --- Update visuals ---
         this._updateModels(dt);
@@ -472,9 +486,9 @@ export class GameEngine {
         const dz = 0 - player.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
 
-        // Sweet spot is 0.4-0.6 on the charge meter
+        // Sweet spot is narrower: 0.42-0.58 on the charge meter
         const sweetDist = Math.abs(charge - 0.5);
-        const accuracy = Math.max(0, 1 - sweetDist * 3);
+        const accuracy = Math.max(0, 1 - sweetDist * 4);
 
         // Shot skill factor
         const isThree = dist > COURT.THREE_PT;
@@ -482,8 +496,22 @@ export class GameEngine {
             ? player.stats.three / 100
             : player.stats.shooting / 100;
 
-        // Calculate shot quality (0-1)
-        const shotQuality = accuracy * 0.6 + skillFactor * 0.4;
+        // Distance penalty: shots get harder the further out you are
+        const distPenalty = Math.max(0, (dist - 5) * 0.015); // 0 at 5ft, ~0.45 at 35ft
+
+        // Calculate shot quality (0-1): timing, skill, and distance all matter
+        const shotQuality = clamp(accuracy * 0.5 + skillFactor * 0.35 - distPenalty + 0.15, 0, 1);
+
+        // Check if defender is contesting the shot
+        const defenders = this.players.filter(p => p.team !== player.team);
+        let contested = 0;
+        for (const d of defenders) {
+            const defDist = dist2D(player.x, player.z, d.x, d.z);
+            if (defDist < 3) contested = Math.max(contested, 1 - defDist / 3);
+        }
+        const contestPenalty = contested * 0.2; // Up to 20% penalty for tight defense
+
+        const finalQuality = clamp(shotQuality - contestPenalty, 0, 1);
 
         // Trajectory
         const arcHeight = 6 + dist * 0.15;
@@ -492,8 +520,8 @@ export class GameEngine {
         const vz = dz / flightTime;
         const vy = (hoopY - player.model.userData.heightScale * 0.8 + arcHeight) / flightTime + 0.5 * 32 * flightTime / 2;
 
-        // Add inaccuracy based on shot quality
-        const missAmount = (1 - shotQuality) * 5;
+        // Inaccuracy: bad shots miss more, and a random factor can cause even good shots to rim out
+        const missAmount = (1 - finalQuality) * 6 + (1 - skillFactor) * 1.5;
 
         this.ball.userData.isHeld = false;
         this.ball.userData.holder = null;
@@ -540,37 +568,74 @@ export class GameEngine {
         const dx = toPlayer.x - fromPlayer.x;
         const dz = toPlayer.z - fromPlayer.z;
         const dist = Math.sqrt(dx * dx + dz * dz);
-        const passSpeed = 25 + (fromPlayer.stats.passing / 100) * 15;
+        const passSpeed = 20 + (fromPlayer.stats.passing / 100) * 20; // 20-40 speed
 
-        fromPlayer.hasBall = false;
-        this.ball.userData.isHeld = false;
-        this.ball.userData.holder = null;
-        this.ball.userData.isFree = true;
-        this.ball.userData.isShot = false;
+        // Check if a defender is in the passing lane (can intercept)
+        const defenders = this.players.filter(p => p.team !== fromPlayer.team);
+        let intercepted = false;
+        for (const def of defenders) {
+            // Project defender position onto pass line
+            const pdx = def.x - fromPlayer.x;
+            const pdz = def.z - fromPlayer.z;
+            const t = clamp((pdx * dx + pdz * dz) / (dist * dist), 0.1, 0.9);
+            const closestX = fromPlayer.x + dx * t;
+            const closestZ = fromPlayer.z + dz * t;
+            const dToDef = dist2D(def.x, def.z, closestX, closestZ);
 
-        this.ball.position.set(fromPlayer.x, 4, fromPlayer.z);
-        this.ball.userData.velocity.set(
-            (dx / dist) * passSpeed,
-            2,
-            (dz / dist) * passSpeed
-        );
+            if (dToDef < 1.5) {
+                // Defender is in the lane - chance of interception based on their defense stat
+                const interceptChance = (def.stats.defense / 100) * 0.25 * (1 - fromPlayer.stats.passing / 150);
+                if (Math.random() < interceptChance) {
+                    intercepted = true;
+                    fromPlayer.hasBall = false;
+                    this._giveBall(def);
+                    const gs = this.gameState;
+                    gs.possession = def.team;
+                    gs.attackDir = def.team === 'home' ? 1 : -1;
+                    gs.shotClock = 24;
+                    gs.ballCrossedHalf = false;
+                    break;
+                }
+            }
+        }
+
+        if (!intercepted) {
+            fromPlayer.hasBall = false;
+            this.ball.userData.isHeld = false;
+            this.ball.userData.holder = null;
+            this.ball.userData.isFree = true;
+            this.ball.userData.isShot = false;
+
+            // Add slight inaccuracy based on passing stat (lower stat = more off-target)
+            const passError = (1 - fromPlayer.stats.passing / 100) * 1.5;
+
+            this.ball.position.set(fromPlayer.x, 4, fromPlayer.z);
+            this.ball.userData.velocity.set(
+                (dx / dist) * passSpeed + (Math.random() - 0.5) * passError,
+                2,
+                (dz / dist) * passSpeed + (Math.random() - 0.5) * passError
+            );
+        }
     }
 
     _trySteal(defender) {
         const opponents = this.players.filter(p => p.team !== defender.team && p.hasBall);
         for (const opp of opponents) {
             const d = dist2D(defender.x, defender.z, opp.x, opp.z);
-            if (d < 3) {
-                const stealChance = (defender.stats.defense / 100) * 0.15;
+            if (d < 1.8) { // Tight radius - must be close to steal
+                const stealChance = (defender.stats.defense / 100) * 0.08;
                 if (Math.random() < stealChance) {
                     opp.hasBall = false;
                     this._giveBall(defender);
                     this.controls.vibrateSteal();
-                    // Switch possession
                     const gs = this.gameState;
                     gs.possession = defender.team;
                     gs.attackDir = defender.team === 'home' ? 1 : -1;
                     gs.shotClock = 24;
+                    gs.ballCrossedHalf = false;
+                } else if (Math.random() < 0.15) {
+                    // Failed steal attempt = reaching foul
+                    this._callFoul(defender);
                 }
             }
         }
@@ -579,10 +644,11 @@ export class GameEngine {
     _tryBlock(blocker) {
         if (!this.ball.userData.isShot) return;
         const d = dist2D(blocker.x, blocker.z, this.ball.position.x, this.ball.position.z);
-        if (d < 4 && this.ball.position.y < 12) {
-            const blockChance = (blocker.stats.defense / 100) * 0.2;
+        // Must be close and ball must be in reachable height
+        const heightDiff = Math.abs(this.ball.position.y - (blocker.model.userData.heightScale + (blocker.model.userData.baseY || 0)));
+        if (d < 2.5 && this.ball.position.y < 12 && heightDiff < 4) {
+            const blockChance = (blocker.stats.defense / 100) * 0.15;
             if (Math.random() < blockChance) {
-                // Block!
                 this.ball.userData.velocity.set(
                     (Math.random() - 0.5) * 15,
                     -5,
@@ -593,6 +659,24 @@ export class GameEngine {
                 this.controls.vibrateBlock();
             }
         }
+    }
+
+    _callFoul(foulingPlayer) {
+        const gs = this.gameState;
+        if (foulingPlayer.team === 'home') {
+            gs.homeFouls++;
+            gs.homeQuarterFouls++;
+        } else {
+            gs.awayFouls++;
+            gs.awayQuarterFouls++;
+        }
+        // In bonus (5+ team fouls in quarter): give ball and reset shot clock
+        // For simplicity, fouls just reset possession with fresh shot clock
+        const fouledTeam = foulingPlayer.team === 'home' ? 'away' : 'home';
+        gs.shotClock = 24;
+        // Give ball to the fouled team's PG
+        const pg = this.players.find(p => p.team === fouledTeam && p.position === 'PG');
+        if (pg) this._giveBall(pg);
     }
 
     _switchPlayer() {
@@ -613,18 +697,34 @@ export class GameEngine {
         const ballPos = this.ball.position;
         if (ballPos.y > 4) return; // Ball too high
 
-        for (const p of this.players) {
+        // Sort players by distance, weighted by rebounding stat (higher rebound = bigger pickup radius)
+        const candidates = this.players.map(p => {
             const d = dist2D(p.x, p.z, ballPos.x, ballPos.z);
-            if (d < 2.5) {
-                this._giveBall(p);
-                // Update possession
-                const gs = this.gameState;
-                if (p.team !== gs.possession) {
-                    gs.possession = p.team;
-                    gs.attackDir = p.team === 'home' ? 1 : -1;
-                    gs.shotClock = 24;
-                }
-                break;
+            const rebBonus = (p.stats.rebounding || 60) / 100; // 0.3-0.99
+            const effectiveRange = 1.5 + rebBonus * 1.5; // 1.8 to 3.0 range
+            return { player: p, dist: d, range: effectiveRange };
+        }).filter(c => c.dist < c.range).sort((a, b) => {
+            // Within range, higher rebounding stat wins ties
+            const aDiff = a.dist - a.range;
+            const bDiff = b.dist - b.range;
+            return aDiff - bDiff;
+        });
+
+        if (candidates.length > 0) {
+            const p = candidates[0].player;
+            const gs = this.gameState;
+            const prevTeam = gs.possession;
+            this._giveBall(p);
+
+            if (p.team !== prevTeam) {
+                // Defensive rebound / turnover: full 24-second shot clock
+                gs.possession = p.team;
+                gs.attackDir = p.team === 'home' ? 1 : -1;
+                gs.shotClock = 24;
+                gs.ballCrossedHalf = false;
+            } else {
+                // Offensive rebound: 14-second shot clock reset (NBA rule)
+                gs.shotClock = Math.max(gs.shotClock, 14);
             }
         }
     }
@@ -731,11 +831,24 @@ export class GameEngine {
     _handleScore(side) {
         const gs = this.gameState;
 
-        // Use the tracked shooter team from _releaseShot
-        const scoringTeam = this._lastShooterTeam || gs.possession;
+        // Validate: the ball must go through the CORRECT basket
+        // Home attacks right when attackDir=1, away attacks right when attackDir=-1
+        const shooterTeam = this._lastShooterTeam || gs.possession;
+        const expectedSide = (shooterTeam === 'home')
+            ? (gs.attackDir === 1 ? 'right' : 'left')
+            : (gs.attackDir === 1 ? 'left' : 'right');
+
+        // If scored on wrong basket, give points to the other team
+        let scoringTeam;
+        if (side === expectedSide) {
+            scoringTeam = shooterTeam;
+        } else {
+            scoringTeam = shooterTeam === 'home' ? 'away' : 'home';
+        }
 
         // Use last shot distance to determine 2 or 3 pointer
-        const points = this._lastShotDist > COURT.THREE_PT ? 3 : 2;
+        const points = (side !== expectedSide) ? 2 : // Own-basket always 2
+            (this._lastShotDist > COURT.THREE_PT ? 3 : 2);
         this._lastShotDist = 0;
 
         if (scoringTeam === 'home') {
@@ -747,6 +860,7 @@ export class GameEngine {
         gs.lastScorer = scoringTeam;
         gs.justScored = true;
         gs.justScoredTimer = 2;
+        gs.ballCrossedHalf = false; // Reset backcourt tracking
         this.controls.vibrateScore();
 
         if (this.onScoreCallback) {
@@ -761,8 +875,57 @@ export class GameEngine {
         this._setupPossession(newTeam, newDir);
     }
 
+    _checkOutOfBounds() {
+        const gs = this.gameState;
+        const ballPos = this.ball.position;
+        const halfL = COURT.LENGTH / 2;
+        const halfW = COURT.WIDTH / 2;
+
+        // Only check when ball is held and near ground level
+        const holder = this.players.find(p => p.hasBall);
+        if (!holder) return;
+
+        // Player stepped out of bounds
+        if (Math.abs(holder.x) > halfL || Math.abs(holder.z) > halfW) {
+            const otherTeam = holder.team === 'home' ? 'away' : 'home';
+            const newDir = otherTeam === 'home' ? 1 : -1;
+            this._setupPossession(otherTeam, newDir);
+        }
+    }
+
+    _checkBackcourt() {
+        const gs = this.gameState;
+        const holder = this.players.find(p => p.hasBall);
+        if (!holder || holder.team !== gs.possession) return;
+
+        const halfCourt = 0;
+        const dir = gs.attackDir;
+
+        // Check if ball has crossed halfcourt
+        if (dir === 1 && holder.x > halfCourt) {
+            gs.ballCrossedHalf = true;
+        } else if (dir === -1 && holder.x < halfCourt) {
+            gs.ballCrossedHalf = true;
+        }
+
+        // Backcourt violation: crossed halfcourt then went back
+        if (gs.ballCrossedHalf) {
+            const inBackcourt = (dir === 1 && holder.x < halfCourt - 1) ||
+                                (dir === -1 && holder.x > halfCourt + 1);
+            if (inBackcourt) {
+                // Turnover
+                const otherTeam = gs.possession === 'home' ? 'away' : 'home';
+                const newDir = otherTeam === 'home' ? 1 : -1;
+                this._setupPossession(otherTeam, newDir);
+            }
+        }
+    }
+
     _endQuarter() {
         const gs = this.gameState;
+        // Reset quarter fouls
+        gs.homeQuarterFouls = 0;
+        gs.awayQuarterFouls = 0;
 
         if (gs.quarter >= gs.maxQuarters) {
             // Check for tie -> overtime
@@ -771,8 +934,10 @@ export class GameEngine {
                 gs.clock = 150; // 2.5 min overtime
                 gs.quarter++;
                 gs.shotClock = 24;
-                const newDir = gs.quarter % 2 === 0 ? -1 : 1;
-                this._setupPossession('home', newDir);
+                // Alternate OT possession: team that didn't start previous period
+                const otTeam = gs.quarter % 2 === 0 ? 'away' : 'home';
+                const otDir = otTeam === 'home' ? 1 : -1;
+                this._setupPossession(otTeam, otDir);
                 if (this.onQuarterEndCallback) {
                     this.onQuarterEndCallback(gs.quarter, true);
                 }
@@ -786,7 +951,7 @@ export class GameEngine {
             gs.quarter++;
             gs.clock = gs.quarterTime;
             gs.shotClock = 24;
-            // Alternate possession
+            // Alternate possession each quarter
             const team = gs.quarter % 2 === 0 ? 'away' : 'home';
             const dir = team === 'home' ? 1 : -1;
             this._setupPossession(team, dir);

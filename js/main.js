@@ -1,4 +1,4 @@
-// === MAIN ENTRY POINT - Double Dribble 3D ===
+// === MAIN ENTRY POINT - Cowgill Basketball ===
 import { GameEngine } from './gameEngine.js';
 import { UIManager } from './ui.js';
 import { DraftSystem } from './draft.js';

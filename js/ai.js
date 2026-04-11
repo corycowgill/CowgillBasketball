@@ -46,7 +46,7 @@ export class AI {
     }
 
     _offenseBallHandler(p, players, gameState) {
-        const { attackDir, offenseStrategy } = gameState;
+        const { attackDir, offenseStrategy, shotClock } = gameState;
         const halfL = COURT.LENGTH / 2;
         const hoopX = attackDir * (halfL - COURT.BACKBOARD_OFFSET);
         const distToHoop = dist2D(p.x, p.z, hoopX, 0);
@@ -58,15 +58,31 @@ export class AI {
         const isMidRange = distToHoop > 8 && distToHoop <= COURT.THREE_PT - 2;
         const isClose = distToHoop <= 8;
 
+        // Shot clock urgency: get more aggressive when shot clock is low
+        const urgency = shotClock < 6 ? 2.5 : shotClock < 12 ? 1.4 : 1.0;
+
+        // Check if defended (nearby opponent)
+        const opponents = players.filter(t => t.team !== p.team);
+        let defended = false;
+        for (const opp of opponents) {
+            if (dist2D(p.x, p.z, opp.x, opp.z) < 3) { defended = true; break; }
+        }
+        const openBonus = defended ? 0.7 : 1.3; // Open shots are more likely to be taken
+
         let shouldShoot = false;
 
-        if (isClose && Math.random() < shootSkill * 0.8) {
+        if (isClose && Math.random() < shootSkill * 0.6 * urgency * openBonus) {
             shouldShoot = true;
-        } else if (isMidRange && Math.random() < shootSkill * 0.3) {
+        } else if (isMidRange && Math.random() < shootSkill * 0.2 * urgency * openBonus) {
             shouldShoot = true;
-        } else if (isThreeRange && offenseStrategy === 'outside' && Math.random() < threeSkill * 0.4) {
+        } else if (isThreeRange && offenseStrategy === 'outside' && Math.random() < threeSkill * 0.35 * urgency * openBonus) {
             shouldShoot = true;
-        } else if (isThreeRange && Math.random() < threeSkill * 0.2) {
+        } else if (isThreeRange && Math.random() < threeSkill * 0.15 * urgency * openBonus) {
+            shouldShoot = true;
+        }
+
+        // Must shoot if shot clock critical and have a reasonable look
+        if (shotClock < 4 && distToHoop < 35) {
             shouldShoot = true;
         }
 
@@ -75,12 +91,22 @@ export class AI {
             return;
         }
 
-        // Pass to open teammate?
+        // Pass to most open teammate (not random)
         const teammates = players.filter(t => t.team === p.team && t.id !== p.id);
-        if (teammates.length > 0 && Math.random() < (p.stats.passing / 100) * 0.4) {
-            const target = teammates[Math.floor(Math.random() * teammates.length)];
+        if (teammates.length > 0 && Math.random() < (p.stats.passing / 100) * 0.45) {
+            // Score each teammate by openness (distance to nearest defender) and position
+            const scored = teammates.map(t => {
+                let minDefDist = 100;
+                for (const opp of opponents) {
+                    const d = dist2D(t.x, t.z, opp.x, opp.z);
+                    if (d < minDefDist) minDefDist = d;
+                }
+                const tDist = dist2D(t.x, t.z, hoopX, 0);
+                return { player: t, score: minDefDist * 2 + (tDist < 20 ? 5 : 0) };
+            }).sort((a, b) => b.score - a.score);
+
             p.aiAction = 'pass';
-            p.aiPassTarget = target;
+            p.aiPassTarget = scored[0].player;
             return;
         }
 
@@ -174,9 +200,9 @@ export class AI {
                     z: mz * 0.9,
                 };
 
-                // Try to steal if close
+                // Try to steal if very close (reduced from 3 to 2)
                 const d = dist2D(p.x, p.z, mx, mz);
-                if (d < 3 && matchup.hasBall && Math.random() < p.stats.defense / 500) {
+                if (d < 2 && matchup.hasBall && Math.random() < p.stats.defense / 1200) {
                     p.aiAction = 'steal';
                 }
             }
@@ -206,7 +232,7 @@ export class AI {
             if (matchup) {
                 this.targetPositions[p.id] = { x: matchup.x, z: matchup.z };
                 const d = dist2D(p.x, p.z, matchup.x, matchup.z);
-                if (d < 3 && matchup.hasBall && Math.random() < p.stats.defense / 400) {
+                if (d < 2 && matchup.hasBall && Math.random() < p.stats.defense / 900) {
                     p.aiAction = 'steal';
                 }
             }
