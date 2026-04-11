@@ -4,15 +4,345 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0">
     <title>Cowgill Basketball</title>
-    <link rel="stylesheet" href="css/style.css">
-    <script type="importmap">
-    {
-        "imports": {
-            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-        }
-    }
-    </script>
+    <style>
+/* === RESET & BASE === */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; font-family: 'Segoe UI', Arial, sans-serif; background: #000; color: #fff; }
+canvas#game-canvas { display: block; width: 100%; height: 100%; position: fixed; top: 0; left: 0; z-index: 0; }
+.hidden { display: none !important; }
+
+/* === LOADING SCREEN === */
+#loading-screen {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    background: linear-gradient(135deg, #1a0a2e 0%, #16213e 50%, #0a1628 100%);
+    display: flex; align-items: center; justify-content: center; z-index: 1000;
+}
+.loader-content { text-align: center; }
+.loader-content h1 { font-size: 3rem; color: #ff6b35; text-shadow: 0 0 30px rgba(255,107,53,0.5); margin-bottom: 10px; letter-spacing: 4px; }
+.loader-content p { color: #aaa; font-size: 1.1rem; }
+.basketball-spinner {
+    width: 60px; height: 60px; margin: 0 auto 20px;
+    border-radius: 50%; background: #ff6b35;
+    border: 3px solid #cc4400;
+    animation: spin 1s linear infinite, bounce 0.5s ease-in-out infinite alternate;
+    box-shadow: inset -5px -5px 10px rgba(0,0,0,0.3), 0 0 20px rgba(255,107,53,0.4);
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes bounce { from { margin-top: 0; } to { margin-top: -15px; } }
+
+/* === SCREENS === */
+.screen {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center;
+    z-index: 100; background: rgba(0,0,0,0.85);
+    backdrop-filter: blur(5px);
+}
+.menu-container, .modal-container, .draft-container, .season-container {
+    text-align: center; padding: 40px; max-height: 90vh; overflow-y: auto;
+}
+.modal-container { background: rgba(20,20,40,0.95); border-radius: 16px; padding: 30px 40px; max-width: 700px; width: 90%; border: 1px solid rgba(255,107,53,0.3); }
+.modal-container.wide, .draft-container, .season-container {
+    max-width: 900px; width: 95%;
+    background: rgba(20,20,40,0.95); border-radius: 16px; padding: 30px; border: 1px solid rgba(255,107,53,0.3);
+}
+
+/* === MAIN MENU === */
+.game-title {
+    font-size: 4rem; color: #ff6b35; letter-spacing: 6px;
+    text-shadow: 0 0 40px rgba(255,107,53,0.6), 0 4px 8px rgba(0,0,0,0.8);
+    margin-bottom: 5px;
+}
+.title-3d { color: #ffd700; font-size: 4.5rem; }
+.menu-subtitle { color: #8892b0; font-size: 1rem; letter-spacing: 8px; margin-bottom: 40px; text-transform: uppercase; }
+.menu-buttons { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 30px; }
+.menu-btn {
+    background: linear-gradient(135deg, rgba(255,107,53,0.2), rgba(255,107,53,0.05));
+    border: 2px solid rgba(255,107,53,0.5); color: #ff6b35;
+    padding: 14px 40px; font-size: 1.1rem; font-weight: 700; letter-spacing: 3px;
+    cursor: pointer; border-radius: 8px; min-width: 260px;
+    transition: all 0.2s ease; text-transform: uppercase;
+}
+.menu-btn:hover, .menu-btn:focus {
+    background: linear-gradient(135deg, rgba(255,107,53,0.4), rgba(255,107,53,0.15));
+    border-color: #ff6b35; transform: translateY(-2px);
+    box-shadow: 0 5px 20px rgba(255,107,53,0.3);
+}
+.menu-btn.primary {
+    background: linear-gradient(135deg, #ff6b35, #cc4400);
+    color: #fff; border-color: #ff6b35;
+}
+.menu-btn.primary:hover { background: linear-gradient(135deg, #ff8555, #dd5500); }
+.menu-btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+.controls-hint { color: #556; font-size: 0.8rem; letter-spacing: 2px; }
+.hint-divider { margin: 0 10px; }
+
+/* === HOW TO PLAY === */
+.controls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin: 20px 0; text-align: left; }
+.control-section h3 { color: #ff6b35; margin-bottom: 8px; font-size: 0.9rem; letter-spacing: 2px; }
+.control-row { display: flex; justify-content: space-between; padding: 4px 0; font-size: 0.85rem; color: #ccc; }
+.control-row .key { color: #ffd700; font-weight: 600; }
+.gameplay-tips { text-align: left; margin: 20px 0; }
+.gameplay-tips h3 { color: #ff6b35; margin-bottom: 8px; }
+.gameplay-tips p { color: #aaa; font-size: 0.9rem; margin-bottom: 5px; }
+
+/* === TEAM SELECT === */
+.team-select-grid { display: flex; align-items: flex-start; justify-content: center; gap: 20px; margin: 20px 0; }
+.team-select-vs { font-size: 2rem; color: #ff6b35; font-weight: 700; align-self: center; }
+.team-select-col { flex: 1; }
+.team-select-col h3 { color: #8892b0; margin-bottom: 10px; font-size: 0.85rem; letter-spacing: 2px; }
+.team-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow-y: auto; }
+.team-card {
+    background: rgba(255,255,255,0.05); border: 2px solid rgba(255,255,255,0.1);
+    padding: 10px 15px; border-radius: 8px; cursor: pointer; transition: all 0.2s;
+    display: flex; align-items: center; gap: 10px;
+}
+.team-card:hover { border-color: rgba(255,107,53,0.5); }
+.team-card.selected { border-color: #ff6b35; background: rgba(255,107,53,0.15); }
+.team-color-swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.2); }
+.team-card-name { font-weight: 600; font-size: 0.95rem; }
+.team-card-rating { color: #ffd700; font-size: 0.8rem; margin-left: auto; }
+.team-select-actions { display: flex; gap: 12px; justify-content: center; margin-top: 20px; }
+
+/* === DRAFT === */
+.draft-info {
+    display: flex; justify-content: center; gap: 30px; margin: 10px 0 20px;
+    font-size: 0.9rem; color: #8892b0;
+}
+.draft-info span { padding: 4px 12px; background: rgba(255,255,255,0.05); border-radius: 4px; }
+.draft-layout { display: flex; gap: 20px; margin-bottom: 15px; }
+.draft-available { flex: 2; }
+.draft-roster { flex: 1; }
+.draft-available h3, .draft-roster h3 { color: #ff6b35; font-size: 0.85rem; letter-spacing: 2px; margin-bottom: 8px; }
+.player-pool { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; }
+.player-card {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    padding: 8px 12px; border-radius: 6px; cursor: pointer; transition: all 0.15s;
+    display: flex; align-items: center; gap: 10px; font-size: 0.85rem;
+}
+.player-card:hover { border-color: rgba(255,107,53,0.4); background: rgba(255,107,53,0.05); }
+.player-card.selected { border-color: #ff6b35; background: rgba(255,107,53,0.15); }
+.player-card .pos { color: #ffd700; font-weight: 700; width: 25px; }
+.player-card .name { flex: 1; }
+.player-card .ovr { color: #4ade80; font-weight: 700; }
+.roster-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; }
+.roster-card {
+    background: rgba(255,107,53,0.1); border: 1px solid rgba(255,107,53,0.3);
+    padding: 6px 10px; border-radius: 6px; font-size: 0.8rem;
+    display: flex; align-items: center; gap: 8px;
+}
+.roster-card .pos { color: #ffd700; font-weight: 700; width: 25px; }
+.draft-player-detail {
+    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px; padding: 12px; margin-bottom: 15px; min-height: 80px;
+}
+.detail-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; margin-top: 8px; }
+.stat-bar-container { text-align: left; }
+.stat-label { font-size: 0.7rem; color: #8892b0; text-transform: uppercase; letter-spacing: 1px; }
+.stat-bar { height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; overflow: hidden; margin-top: 2px; }
+.stat-bar-fill { height: 100%; border-radius: 3px; transition: width 0.3s; }
+.draft-actions { text-align: center; }
+
+/* === COACHING === */
+.coaching-layout { display: flex; gap: 30px; margin: 20px 0; text-align: left; }
+.coaching-roster { flex: 1; }
+.coaching-strategy { flex: 1; }
+.coaching-roster h3, .coaching-strategy h3 { color: #ff6b35; font-size: 0.85rem; letter-spacing: 2px; margin-bottom: 10px; }
+.lineup-slots { display: flex; flex-direction: column; gap: 6px; margin-bottom: 15px; }
+.lineup-slot {
+    display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 6px; cursor: pointer; transition: all 0.15s;
+}
+.lineup-slot:hover { border-color: rgba(255,107,53,0.4); }
+.lineup-slot.active { border-color: #ff6b35; background: rgba(255,107,53,0.1); }
+.pos-label { color: #ffd700; font-weight: 700; width: 30px; }
+.slot-player { font-size: 0.9rem; }
+.bench-list { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; }
+.bench-player {
+    padding: 6px 10px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 4px; font-size: 0.85rem; cursor: pointer; transition: all 0.15s;
+    display: flex; gap: 8px;
+}
+.bench-player:hover { border-color: rgba(255,107,53,0.3); }
+.strategy-option { margin-bottom: 15px; }
+.strategy-option label { display: block; color: #8892b0; font-size: 0.75rem; letter-spacing: 2px; margin-bottom: 4px; text-transform: uppercase; }
+.strategy-option select {
+    width: 100%; padding: 8px 12px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2);
+    color: #fff; border-radius: 6px; font-size: 0.9rem; cursor: pointer;
+}
+.strategy-option select:focus { border-color: #ff6b35; outline: none; }
+.strategy-option select option { background: #1a1a2e; color: #fff; }
+.coaching-actions { display: flex; gap: 12px; justify-content: center; }
+
+/* === SEASON OVERVIEW === */
+.season-tabs { display: flex; gap: 4px; margin: 15px 0; justify-content: center; }
+.tab-btn {
+    padding: 8px 24px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    color: #8892b0; font-size: 0.85rem; font-weight: 600; letter-spacing: 2px;
+    cursor: pointer; border-radius: 6px; transition: all 0.2s;
+}
+.tab-btn:hover { border-color: rgba(255,107,53,0.3); }
+.tab-btn.active { background: rgba(255,107,53,0.2); border-color: #ff6b35; color: #ff6b35; }
+.tab-content { margin: 10px 0; text-align: left; }
+.schedule-list { display: flex; flex-direction: column; gap: 6px; max-height: 350px; overflow-y: auto; }
+.schedule-game {
+    display: flex; align-items: center; padding: 10px 15px;
+    background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 6px; font-size: 0.9rem;
+}
+.schedule-game.next { border-color: rgba(255,107,53,0.4); background: rgba(255,107,53,0.05); }
+.schedule-game.played { opacity: 0.6; }
+.schedule-game .game-num { color: #556; width: 40px; }
+.schedule-game .matchup { flex: 1; }
+.schedule-game .result { color: #4ade80; font-weight: 600; }
+.schedule-game .result.loss { color: #ef4444; }
+.standings-table { width: 100%; }
+.standings-table table { width: 100%; border-collapse: collapse; }
+.standings-table th {
+    text-align: left; padding: 8px 12px; color: #ff6b35; font-size: 0.75rem;
+    letter-spacing: 2px; border-bottom: 1px solid rgba(255,107,53,0.3);
+}
+.standings-table td { padding: 8px 12px; font-size: 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.05); }
+.standings-table tr.your-team td { color: #ffd700; font-weight: 600; }
+.roster-detail { max-height: 350px; overflow-y: auto; }
+.roster-player-row {
+    display: grid; grid-template-columns: 30px 1fr 50px repeat(6, 40px);
+    padding: 8px 10px; font-size: 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.05);
+    align-items: center;
+}
+.roster-player-row.header { color: #ff6b35; font-size: 0.7rem; font-weight: 600; letter-spacing: 1px; }
+.season-actions { display: flex; gap: 12px; justify-content: center; margin-top: 15px; }
+
+/* === GAME HUD === */
+#game-hud { position: fixed; top: 0; left: 0; width: 100%; z-index: 50; pointer-events: none; }
+.hud-top {
+    display: flex; align-items: center; justify-content: center;
+    padding: 8px 20px; gap: 0;
+    background: linear-gradient(180deg, rgba(0,0,0,0.8) 0%, rgba(0,0,0,0) 100%);
+}
+.hud-team {
+    display: flex; align-items: center; gap: 12px; min-width: 180px;
+}
+.hud-team.home { justify-content: flex-end; }
+.hud-team.away { justify-content: flex-start; }
+.team-name { font-size: 0.9rem; font-weight: 600; letter-spacing: 2px; color: #ccc; }
+.team-score { font-size: 2.5rem; font-weight: 800; color: #fff; text-shadow: 0 2px 10px rgba(0,0,0,0.5); min-width: 60px; text-align: center; }
+.hud-center { text-align: center; margin: 0 20px; min-width: 100px; }
+.game-clock { font-size: 1.8rem; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+.game-quarter { font-size: 0.8rem; color: #ff6b35; font-weight: 600; letter-spacing: 2px; }
+.shot-clock {
+    display: inline-block; font-size: 1.2rem; font-weight: 700; color: #ff4444;
+    background: rgba(255,0,0,0.15); padding: 2px 10px; border-radius: 4px; margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+}
+.hud-bottom {
+    position: fixed; bottom: 0; left: 0; width: 100%;
+    display: flex; align-items: center; justify-content: center;
+    padding: 10px 20px; gap: 20px;
+    background: linear-gradient(0deg, rgba(0,0,0,0.6) 0%, rgba(0,0,0,0) 100%);
+}
+.player-info { text-align: center; }
+.player-name { font-size: 1rem; font-weight: 600; }
+.player-pos { font-size: 0.75rem; color: #ffd700; margin-left: 8px; }
+.shot-meter-container { width: 200px; }
+.shot-meter {
+    height: 12px; background: rgba(255,255,255,0.15); border-radius: 6px;
+    overflow: hidden; position: relative; border: 1px solid rgba(255,255,255,0.2);
+}
+.shot-meter-fill {
+    height: 100%; width: 0%; border-radius: 6px;
+    background: linear-gradient(90deg, #ef4444, #fbbf24, #4ade80, #fbbf24, #ef4444);
+    transition: width 0.016s linear;
+}
+.shot-meter-sweet {
+    position: absolute; top: 0; height: 100%; width: 20%;
+    left: 40%; background: rgba(74,222,128,0.3); border-left: 2px solid #4ade80;
+    border-right: 2px solid #4ade80; pointer-events: none;
+}
+.action-hint { font-size: 0.8rem; color: #888; }
+
+/* === TOUCH CONTROLS === */
+#touch-controls { position: fixed; bottom: 0; left: 0; width: 100%; height: 200px; z-index: 60; pointer-events: none; }
+.touch-joystick {
+    position: absolute; bottom: 30px; left: 30px; pointer-events: auto;
+}
+.joystick-base {
+    width: 120px; height: 120px; background: rgba(255,255,255,0.1);
+    border: 2px solid rgba(255,255,255,0.25); border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    position: relative;
+}
+.joystick-thumb {
+    width: 50px; height: 50px; background: rgba(255,107,53,0.6);
+    border: 2px solid rgba(255,107,53,0.8); border-radius: 50%;
+    position: absolute; transition: none;
+}
+.touch-buttons {
+    position: absolute; bottom: 30px; right: 20px;
+    display: grid; grid-template-columns: 1fr 1fr; gap: 8px; pointer-events: auto;
+}
+.touch-btn {
+    width: 70px; height: 70px; border-radius: 50%;
+    background: rgba(255,107,53,0.3); border: 2px solid rgba(255,107,53,0.6);
+    color: #fff; font-size: 0.7rem; font-weight: 700; letter-spacing: 1px;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    display: flex; align-items: center; justify-content: center;
+}
+.touch-btn.small { width: 55px; height: 55px; font-size: 0.6rem; background: rgba(255,255,255,0.15); border-color: rgba(255,255,255,0.3); }
+.touch-btn:active { background: rgba(255,107,53,0.6); transform: scale(0.95); }
+
+/* === OVERLAY (HALFTIME / GAME OVER) === */
+.overlay-content { text-align: center; background: rgba(20,20,40,0.95); border-radius: 16px; padding: 40px; border: 1px solid rgba(255,107,53,0.3); }
+.overlay-content h2 { font-size: 2.5rem; color: #ff6b35; margin-bottom: 20px; letter-spacing: 4px; }
+.overlay-scores { font-size: 3rem; font-weight: 800; margin: 20px 0; display: flex; justify-content: center; gap: 30px; align-items: center; }
+.overlay-scores .score-team { text-align: center; }
+.overlay-scores .score-team .name { font-size: 1rem; color: #8892b0; display: block; margin-bottom: 5px; }
+.overlay-scores .score-vs { color: #ff6b35; font-size: 1.5rem; }
+.overlay-message { color: #4ade80; font-size: 1.2rem; margin: 15px 0 25px; }
+.overlay-message.loss { color: #ef4444; }
+.overlay-actions { display: flex; gap: 12px; justify-content: center; }
+
+/* === PLAYOFF BRACKET === */
+.playoff-bracket { display: flex; align-items: center; justify-content: center; gap: 40px; margin: 20px 0; flex-wrap: wrap; }
+.bracket-round { display: flex; flex-direction: column; gap: 20px; align-items: center; }
+.bracket-round h4 { color: #ff6b35; font-size: 0.8rem; letter-spacing: 2px; margin-bottom: 5px; }
+.bracket-matchup {
+    background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px; padding: 10px 15px; min-width: 160px;
+}
+.bracket-team { padding: 4px 0; font-size: 0.85rem; display: flex; justify-content: space-between; }
+.bracket-team.winner { color: #4ade80; font-weight: 700; }
+.bracket-team.your-team { color: #ffd700; }
+.bracket-divider { height: 1px; background: rgba(255,255,255,0.1); margin: 4px 0; }
+
+/* === SCROLLBAR === */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: rgba(255,255,255,0.02); border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: rgba(255,107,53,0.3); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255,107,53,0.5); }
+
+/* === RESPONSIVE === */
+@media (max-width: 768px) {
+    .game-title { font-size: 2.2rem; }
+    .title-3d { font-size: 2.5rem; }
+    .menu-subtitle { font-size: 0.7rem; letter-spacing: 4px; }
+    .menu-btn { padding: 12px 30px; font-size: 0.9rem; min-width: 200px; }
+    .controls-hint { display: none; }
+    .modal-container, .modal-container.wide, .draft-container, .season-container { padding: 20px 15px; }
+    .draft-layout { flex-direction: column; }
+    .coaching-layout { flex-direction: column; }
+    .team-select-grid { flex-direction: column; }
+    .team-select-vs { font-size: 1.5rem; }
+    .team-score { font-size: 2rem; }
+    .game-clock { font-size: 1.4rem; }
+    .hud-team { min-width: 100px; }
+    .team-name { font-size: 0.75rem; }
+}
+@media (max-width: 480px) {
+    .game-title { font-size: 1.6rem; }
+    .title-3d { font-size: 1.8rem; }
+}
+    </style>
 </head>
 <body>
     <div id="loading-screen">
@@ -289,6 +619,4495 @@
         </div>
     </div>
 
-    <script type="module" src="js/main.js"></script>
+
+    <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+    <script>
+    (function() {
+    "use strict";
+
+// ========== UTILS ==========
+// === UTILITIES & DATA ===
+
+const COURT = {
+    LENGTH: 94,      // feet
+    WIDTH: 50,
+    HALF: 47,
+    THREE_PT: 23.75,
+    FREE_THROW: 15,
+    KEY_WIDTH: 16,
+    KEY_LENGTH: 19,
+    RIM_HEIGHT: 10,
+    RIM_RADIUS: 0.75,
+    BACKBOARD_WIDTH: 6,
+    BACKBOARD_HEIGHT: 3.5,
+    BACKBOARD_OFFSET: 4,  // from baseline
+    CENTER_CIRCLE: 6,
+};
+
+const POSITIONS = ['PG', 'SG', 'SF', 'PF', 'C'];
+
+const FIRST_NAMES = [
+    'James', 'Marcus', 'DeShawn', 'Tyler', 'Andre', 'Malik', 'Jordan',
+    'Chris', 'Kevin', 'Darius', 'Anthony', 'Michael', 'LeBron', 'Stephen',
+    'Russell', 'Kyrie', 'Jaylen', 'Donovan', 'Zion', 'Luka', 'Trae',
+    'Damian', 'Paul', 'Devin', 'Ja', 'Tyrese', 'Jalen', 'Cade',
+    'Scottie', 'Evan', 'Brandon', 'Isaiah', 'Derrick', 'Cameron', 'Lonzo',
+    'Kawhi', 'Giannis', 'Nikola', 'Joel', 'Bam', 'Jayson', 'Jimmy',
+    'Xavier', 'RJ', 'Dillon', 'Kyle', 'Eric', 'Larry', 'Patrick', 'Hakeem',
+    'Kareem', 'Shaquille', 'Dominique', 'Clyde', 'Isiah', 'Charles', 'Karl',
+    'David', 'Tim', 'Allen', 'Ray', 'Vince', 'Tracy', 'Carmelo', 'Dwight',
+];
+
+const LAST_NAMES = [
+    'Williams', 'Johnson', 'Brown', 'Davis', 'Jackson', 'Thompson', 'Harris',
+    'Robinson', 'Walker', 'Young', 'Wright', 'Mitchell', 'Anderson', 'Thomas',
+    'Martin', 'Moore', 'Taylor', 'Wilson', 'White', 'Carter', 'Green',
+    'Adams', 'Baker', 'Clark', 'Lewis', 'King', 'Scott', 'Hall', 'Allen',
+    'Price', 'Howard', 'Sanders', 'Collins', 'Edwards', 'Bell', 'Murray',
+    'Barnes', 'Porter', 'Gibson', 'Brooks', 'Russell', 'Griffin', 'Hayes',
+    'Simmons', 'Tucker', 'Washington', 'Reed', 'Warren', 'Ford', 'Hamilton',
+    'Okafor', 'Embiid', 'Antetokounmpo', 'Doncic', 'Jokic', 'Durant',
+];
+
+const TEAM_DATA = [
+    { name: 'WINDRUNNERS', city: 'Chicago', color1: '#c41e3a', color2: '#1c1c1c' },
+    { name: 'IRONCLADS', city: 'New Bristol', color1: '#0066aa', color2: '#ee7722' },
+    { name: 'TIMBERJACKS', city: 'Northvale', color1: '#0b3d2e', color2: '#88cc33' },
+    { name: 'FIREHAWKS', city: 'Red Canyon', color1: '#dd3311', color2: '#ccbb22' },
+    { name: 'STINGRAYS', city: 'Gulf City', color1: '#1b1060', color2: '#009988' },
+    { name: 'MONARCHS', city: 'Crestwood', color1: '#6a2d91', color2: '#bba855' },
+    { name: 'COMETS', city: 'Nova Springs', color1: '#cc1144', color2: '#dddde0' },
+    { name: 'SENTINELS', city: 'Ashport', color1: '#b09050', color2: '#2e3840' },
+];
+
+function rand(min, max) {
+    return Math.random() * (max - min) + min;
+}
+
+function randInt(min, max) {
+    return Math.floor(rand(min, max + 1));
+}
+
+function pick(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+}
+
+function lerp(a, b, t) {
+    return a + (b - a) * t;
+}
+
+function dist2D(x1, z1, x2, z2) {
+    return Math.sqrt((x2 - x1) ** 2 + (z2 - z1) ** 2);
+}
+
+function generatePlayerName() {
+    return pick(FIRST_NAMES) + ' ' + pick(LAST_NAMES);
+}
+
+function generatePlayer(position) {
+    const pos = position || pick(POSITIONS);
+    const name = generatePlayerName();
+
+    // Base stats vary by position
+    const bases = {
+        PG: { speed: 80, shooting: 70, three: 72, defense: 65, passing: 82, rebounding: 40, height: 74 },
+        SG: { speed: 75, shooting: 78, three: 76, defense: 62, passing: 68, rebounding: 45, height: 77 },
+        SF: { speed: 70, shooting: 72, three: 68, defense: 70, passing: 62, rebounding: 60, height: 80 },
+        PF: { speed: 62, shooting: 65, three: 55, defense: 75, passing: 55, rebounding: 78, height: 82 },
+        C:  { speed: 55, shooting: 60, three: 40, defense: 78, passing: 50, rebounding: 85, height: 84 },
+    };
+    const b = bases[pos];
+    const vary = (base) => clamp(base + randInt(-18, 18), 30, 99);
+
+    const stats = {
+        speed: vary(b.speed),
+        shooting: vary(b.shooting),
+        three: vary(b.three),
+        defense: vary(b.defense),
+        passing: vary(b.passing),
+        rebounding: vary(b.rebounding),
+    };
+    const overall = Math.round(
+        (stats.speed + stats.shooting + stats.three + stats.defense + stats.passing + stats.rebounding) / 6
+    );
+
+    // Height in inches (varies by position)
+    const height = b.height + randInt(-3, 3);
+    const heightFt = Math.floor(height / 12);
+    const heightIn = height % 12;
+
+    return {
+        id: Math.random().toString(36).substr(2, 9),
+        name,
+        position: pos,
+        stats,
+        overall,
+        height,
+        heightStr: `${heightFt}'${heightIn}"`,
+        number: randInt(0, 55),
+    };
+}
+
+function generateTeamRoster(teamIndex) {
+    // Generate a balanced roster: 2 of each position (10 players)
+    const roster = [];
+    for (const pos of POSITIONS) {
+        roster.push(generatePlayer(pos));
+        roster.push(generatePlayer(pos));
+    }
+    // Sort by overall descending
+    roster.sort((a, b) => b.overall - a.overall);
+    return roster;
+}
+
+function getStatColor(value) {
+    if (value >= 85) return '#4ade80';
+    if (value >= 70) return '#fbbf24';
+    if (value >= 55) return '#fb923c';
+    return '#ef4444';
+}
+
+function formatTime(seconds) {
+    const m = Math.floor(seconds / 60);
+    const s = Math.floor(seconds % 60);
+    return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+// ========== COURT ==========
+// === 3D BASKETBALL COURT & ARENA ===
+
+function createCourt(scene) {
+    const group = new THREE.Group();
+
+    // --- Floor ---
+    const floorGeo = new THREE.PlaneGeometry(COURT.LENGTH + 20, COURT.WIDTH + 20);
+    const floorCanvas = createCourtTexture();
+    const floorTex = new THREE.CanvasTexture(floorCanvas);
+    floorTex.anisotropy = 8;
+    const floorMat = new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.4, metalness: 0.05 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    group.add(floor);
+
+    // --- Court lines (slightly above floor) ---
+    const lines = createCourtLines();
+    lines.position.y = 0.02;
+    group.add(lines);
+
+    // --- Arena Structure ---
+    const arenaW = COURT.LENGTH + 40;
+    const arenaD = COURT.WIDTH + 40;
+    const wallH = 30;
+
+    // Arena floor (dark area outside court)
+    const outerFloorGeo = new THREE.PlaneGeometry(arenaW, arenaD);
+    const outerFloorMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
+    const outerFloor = new THREE.Mesh(outerFloorGeo, outerFloorMat);
+    outerFloor.rotation.x = -Math.PI / 2;
+    outerFloor.position.y = -0.01;
+    group.add(outerFloor);
+
+    // Walls (dark arena walls behind seating)
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x12121e, roughness: 0.9 });
+    const wallPositions = [
+        { w: arenaW, h: wallH, pos: [0, wallH / 2, -arenaD / 2], ry: 0 },
+        { w: arenaW, h: wallH, pos: [0, wallH / 2, arenaD / 2], ry: Math.PI },
+        { w: arenaD, h: wallH, pos: [-arenaW / 2, wallH / 2, 0], ry: Math.PI / 2 },
+        { w: arenaD, h: wallH, pos: [arenaW / 2, wallH / 2, 0], ry: -Math.PI / 2 },
+    ];
+    for (const { w, h, pos, ry } of wallPositions) {
+        const geo = new THREE.PlaneGeometry(w, h);
+        const wall = new THREE.Mesh(geo, wallMat);
+        wall.position.set(...pos);
+        wall.rotation.y = ry;
+        group.add(wall);
+    }
+
+    // Ceiling
+    const ceilGeo = new THREE.PlaneGeometry(arenaW, arenaD);
+    const ceilMat = new THREE.MeshStandardMaterial({ color: 0x0a0a14, roughness: 1 });
+    const ceil = new THREE.Mesh(ceilGeo, ceilMat);
+    ceil.rotation.x = Math.PI / 2;
+    ceil.position.y = wallH;
+    group.add(ceil);
+
+    // --- Stadium Seating (bleachers) ---
+    createStadiumSeating(group);
+
+    // --- Crowd (people in seats) ---
+    createCrowd(group);
+
+    // --- Jumbotron / Scoreboard (center court, hanging) ---
+    createScoreboard(group);
+
+    // --- LIGHTING (bright arena) ---
+
+    // Main overhead spotlights (4 bright ones over the court)
+    const spotPositions = [
+        [-18, 25, -8], [-18, 25, 8], [18, 25, -8], [18, 25, 8],
+    ];
+    for (const [sx, sy, sz] of spotPositions) {
+        const spot = new THREE.SpotLight(0xfff8e8, 3000, 50, Math.PI / 3.5, 0.6, 1);
+        spot.position.set(sx, sy, sz);
+        spot.target.position.set(sx * 0.5, 0, sz * 0.3);
+        spot.castShadow = true;
+        spot.shadow.mapSize.set(1024, 1024);
+        group.add(spot);
+        group.add(spot.target);
+    }
+
+    // Additional fill spotlights along the sidelines
+    for (let i = -2; i <= 2; i++) {
+        const fill = new THREE.SpotLight(0xfff0dd, 1500, 45, Math.PI / 3, 0.7, 1);
+        fill.position.set(i * 18, 26, 0);
+        fill.target.position.set(i * 10, 0, 0);
+        group.add(fill);
+        group.add(fill.target);
+    }
+
+    // Bright ambient so nothing is pitch black
+    const ambient = new THREE.AmbientLight(0x606080, 1.2);
+    group.add(ambient);
+
+    // Hemisphere: sky color top, warm floor bounce
+    const hemi = new THREE.HemisphereLight(0xaabbdd, 0x886644, 0.9);
+    group.add(hemi);
+
+    // Point lights near each hoop for dramatic effect
+    const hoopLight1 = new THREE.PointLight(0xffffcc, 400, 25, 2);
+    hoopLight1.position.set(-COURT.LENGTH / 2 + 5, 14, 0);
+    group.add(hoopLight1);
+    const hoopLight2 = new THREE.PointLight(0xffffcc, 400, 25, 2);
+    hoopLight2.position.set(COURT.LENGTH / 2 - 5, 14, 0);
+    group.add(hoopLight2);
+
+    scene.add(group);
+    return group;
+}
+
+function createStadiumSeating(group) {
+    const halfL = COURT.LENGTH / 2 + 12;
+    const halfW = COURT.WIDTH / 2 + 5;
+    const seatColor = 0x2a2a4a;
+    const seatMat = new THREE.MeshStandardMaterial({ color: seatColor, roughness: 0.8 });
+
+    // Build bleacher rows on all four sides
+    const sides = [
+        { axis: 'z', sign: -1, length: COURT.LENGTH + 10, offset: halfW },  // near side
+        { axis: 'z', sign: 1, length: COURT.LENGTH + 10, offset: halfW },   // far side
+        { axis: 'x', sign: -1, length: COURT.WIDTH + 4, offset: halfL },    // left end
+        { axis: 'x', sign: 1, length: COURT.WIDTH + 4, offset: halfL },     // right end
+    ];
+
+    for (const side of sides) {
+        const rows = 6;
+        const rowH = 1.8;
+        const rowDepth = 2.0;
+
+        for (let r = 0; r < rows; r++) {
+            const y = 0.5 + r * rowH;
+            const pullBack = r * rowDepth;
+
+            const geo = new THREE.BoxGeometry(
+                side.axis === 'z' ? side.length : rowDepth,
+                0.4,
+                side.axis === 'z' ? rowDepth : side.length
+            );
+            const row = new THREE.Mesh(geo, seatMat);
+
+            if (side.axis === 'z') {
+                row.position.set(0, y, side.sign * (side.offset + pullBack));
+            } else {
+                row.position.set(side.sign * (side.offset + pullBack), y, 0);
+            }
+            group.add(row);
+
+            // Seat backs (small vertical panels)
+            if (r > 0) {
+                const backGeo = new THREE.BoxGeometry(
+                    side.axis === 'z' ? side.length : 0.15,
+                    rowH * 0.6,
+                    side.axis === 'z' ? 0.15 : side.length
+                );
+                const backMat = new THREE.MeshStandardMaterial({
+                    color: r % 2 === 0 ? 0x333366 : 0x3a3a5a,
+                    roughness: 0.8,
+                });
+                const back = new THREE.Mesh(backGeo, backMat);
+                if (side.axis === 'z') {
+                    back.position.set(0, y + rowH * 0.2, side.sign * (side.offset + pullBack - rowDepth * 0.45));
+                } else {
+                    back.position.set(side.sign * (side.offset + pullBack - rowDepth * 0.45), y + rowH * 0.2, 0);
+                }
+                group.add(back);
+            }
+        }
+    }
+}
+
+function createCrowd(group) {
+    const halfL = COURT.LENGTH / 2 + 12;
+    const halfW = COURT.WIDTH / 2 + 5;
+
+    const crowdColors = [
+        0xcc2222, 0x2244cc, 0x22aa44, 0xdddd22, 0xaa22aa,
+        0xff6633, 0x33cccc, 0xffffff, 0xffaa00, 0x8844ff,
+    ];
+
+    const skinTones = [0xf5d6b8, 0xd4a574, 0xc68642, 0x8d5524, 0x4a2511];
+
+    // Near and far sidelines
+    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const zSign = sideIdx === 0 ? -1 : 1;
+        for (let row = 0; row < 6; row++) {
+            const y = 1.2 + row * 1.8;
+            const zBase = zSign * (halfW + row * 2.0);
+            const count = 35 - row * 2;
+
+            for (let i = 0; i < count; i++) {
+                const x = -halfL + 5 + i * (COURT.LENGTH + 4) / count;
+                const z = zBase + (Math.random() - 0.5) * 0.8;
+
+                // Body (shirt color)
+                const bodyGeo = new THREE.BoxGeometry(0.4, 0.7, 0.35);
+                const bodyMat = new THREE.MeshStandardMaterial({
+                    color: crowdColors[Math.floor(Math.random() * crowdColors.length)],
+                    roughness: 0.9,
+                });
+                const body = new THREE.Mesh(bodyGeo, bodyMat);
+                body.position.set(x, y + 0.35, z);
+                group.add(body);
+
+                // Head
+                const headGeo = new THREE.SphereGeometry(0.2, 6, 5);
+                const headMat = new THREE.MeshStandardMaterial({
+                    color: skinTones[Math.floor(Math.random() * skinTones.length)],
+                    roughness: 0.8,
+                });
+                const head = new THREE.Mesh(headGeo, headMat);
+                head.position.set(x, y + 0.9, z);
+                group.add(head);
+            }
+        }
+    }
+
+    // End sections (behind hoops) - fewer rows
+    for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const xSign = sideIdx === 0 ? -1 : 1;
+        for (let row = 0; row < 4; row++) {
+            const y = 1.2 + row * 1.8;
+            const xBase = xSign * (halfL + row * 2.0);
+            const count = 15 - row;
+
+            for (let i = 0; i < count; i++) {
+                const z = -(COURT.WIDTH / 2) + 3 + i * (COURT.WIDTH - 2) / count;
+                const x = xBase + (Math.random() - 0.5) * 0.8;
+
+                const bodyGeo = new THREE.BoxGeometry(0.35, 0.7, 0.4);
+                const bodyMat = new THREE.MeshStandardMaterial({
+                    color: crowdColors[Math.floor(Math.random() * crowdColors.length)],
+                    roughness: 0.9,
+                });
+                const body = new THREE.Mesh(bodyGeo, bodyMat);
+                body.position.set(x, y + 0.35, z);
+                group.add(body);
+
+                const headGeo = new THREE.SphereGeometry(0.2, 6, 5);
+                const headMat = new THREE.MeshStandardMaterial({
+                    color: [0xf5d6b8, 0xd4a574, 0xc68642, 0x8d5524][Math.floor(Math.random() * 4)],
+                    roughness: 0.8,
+                });
+                const head = new THREE.Mesh(headGeo, headMat);
+                head.position.set(x, y + 0.9, z);
+                group.add(head);
+            }
+        }
+    }
+}
+
+function createScoreboard(group) {
+    // Hanging scoreboard above center court
+    const boardMat = new THREE.MeshStandardMaterial({ color: 0x111122, metalness: 0.5, roughness: 0.4 });
+
+    // Main box
+    const boardGeo = new THREE.BoxGeometry(8, 2.5, 5);
+    const board = new THREE.Mesh(boardGeo, boardMat);
+    board.position.set(0, 22, 0);
+    group.add(board);
+
+    // Glowing screen panels (4 sides)
+    const screenMat = new THREE.MeshStandardMaterial({
+        color: 0x111133,
+        emissive: 0x223355,
+        emissiveIntensity: 0.4,
+    });
+    // Front/back screens
+    for (const zOff of [-2.51, 2.51]) {
+        const screenGeo = new THREE.PlaneGeometry(7.5, 2);
+        const screen = new THREE.Mesh(screenGeo, screenMat);
+        screen.position.set(0, 22, zOff);
+        if (zOff > 0) screen.rotation.y = Math.PI;
+        group.add(screen);
+    }
+    // Side screens
+    for (const xOff of [-4.01, 4.01]) {
+        const screenGeo = new THREE.PlaneGeometry(4.5, 2);
+        const screen = new THREE.Mesh(screenGeo, screenMat);
+        screen.position.set(xOff, 22, 0);
+        screen.rotation.y = xOff > 0 ? -Math.PI / 2 : Math.PI / 2;
+        group.add(screen);
+    }
+
+    // Support cables (thin cylinders from ceiling)
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.6 });
+    for (const [cx, cz] of [[-3, -2], [3, -2], [-3, 2], [3, 2]]) {
+        const cableGeo = new THREE.CylinderGeometry(0.04, 0.04, 7, 4);
+        const cable = new THREE.Mesh(cableGeo, cableMat);
+        cable.position.set(cx, 26, cz);
+        group.add(cable);
+    }
+
+    // Scoreboard light (illuminates from below)
+    const boardLight = new THREE.PointLight(0x8899cc, 200, 15, 2);
+    boardLight.position.set(0, 20, 0);
+    group.add(boardLight);
+}
+
+function createCourtTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2048;
+    canvas.height = 1024;
+    const ctx = canvas.getContext('2d');
+
+    const scaleX = canvas.width / (COURT.LENGTH + 20);
+    const scaleZ = canvas.height / (COURT.WIDTH + 20);
+
+    // Outer area
+    ctx.fillStyle = '#1a1209';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Court wood
+    const courtX = 10 * scaleX;
+    const courtZ = 10 * scaleZ;
+    const courtW = COURT.LENGTH * scaleX;
+    const courtH = COURT.WIDTH * scaleZ;
+
+    // Draw wood planks - brighter wood
+    ctx.fillStyle = '#c99344';
+    ctx.fillRect(courtX, courtZ, courtW, courtH);
+
+    // Wood grain
+    for (let i = 0; i < 300; i++) {
+        const x = courtX + Math.random() * courtW;
+        const y = courtZ + Math.random() * courtH;
+        const w = 2 + Math.random() * 80;
+        ctx.strokeStyle = `rgba(${150 + Math.random() * 50}, ${110 + Math.random() * 30}, ${50 + Math.random() * 20}, ${0.12 + Math.random() * 0.12})`;
+        ctx.lineWidth = 0.5 + Math.random();
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + w, y + (Math.random() - 0.5) * 3);
+        ctx.stroke();
+    }
+
+    // Plank lines
+    const plankWidth = courtH / 14;
+    ctx.strokeStyle = 'rgba(80, 55, 20, 0.25)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 14; i++) {
+        ctx.beginPath();
+        ctx.moveTo(courtX, courtZ + i * plankWidth);
+        ctx.lineTo(courtX + courtW, courtZ + i * plankWidth);
+        ctx.stroke();
+    }
+
+    // Paint/key areas
+    const centerX = canvas.width / 2;
+    const centerZ = canvas.height / 2;
+    const keyW = COURT.KEY_WIDTH * scaleZ;
+    const keyL = COURT.KEY_LENGTH * scaleX;
+
+    ctx.fillStyle = 'rgba(180, 50, 30, 0.15)';
+    ctx.fillRect(courtX, centerZ - keyW / 2, keyL, keyW);
+    ctx.fillRect(courtX + courtW - keyL, centerZ - keyW / 2, keyL, keyW);
+
+    // Center circle area
+    ctx.fillStyle = 'rgba(180, 50, 30, 0.10)';
+    ctx.beginPath();
+    ctx.arc(centerX, centerZ, COURT.CENTER_CIRCLE * scaleX, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Center court logo text
+    ctx.save();
+    ctx.translate(centerX, centerZ);
+    ctx.fillStyle = 'rgba(160, 60, 30, 0.12)';
+    ctx.font = `bold ${32 * scaleX / 10}px Arial`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('COWGILL', 0, -10);
+    ctx.font = `bold ${22 * scaleX / 10}px Arial`;
+    ctx.fillText('BASKETBALL', 0, 15);
+    ctx.restore();
+
+    return canvas;
+}
+
+function createCourtLines() {
+    const group = new THREE.Group();
+    const lineMat = new THREE.LineBasicMaterial({ color: 0xffffff });
+    const paintMat = new THREE.LineBasicMaterial({ color: 0xffffff });
+
+    const halfL = COURT.LENGTH / 2;
+    const halfW = COURT.WIDTH / 2;
+
+    function line(points, mat) {
+        const geo = new THREE.BufferGeometry().setFromPoints(
+            points.map(p => new THREE.Vector3(p[0], 0, p[1]))
+        );
+        const l = new THREE.Line(geo, mat || lineMat);
+        group.add(l);
+        return l;
+    }
+
+    // Court boundary
+    line([[-halfL, -halfW], [halfL, -halfW], [halfL, halfW], [-halfL, halfW], [-halfL, -halfW]]);
+
+    // Half court line
+    line([[0, -halfW], [0, halfW]]);
+
+    // Center circle
+    const circPts = [];
+    for (let i = 0; i <= 64; i++) {
+        const a = (i / 64) * Math.PI * 2;
+        circPts.push([Math.cos(a) * COURT.CENTER_CIRCLE, Math.sin(a) * COURT.CENTER_CIRCLE]);
+    }
+    line(circPts);
+
+    // Keys (paint)
+    const keyHW = COURT.KEY_WIDTH / 2;
+    const keyL = COURT.KEY_LENGTH;
+    line([[-halfL, -keyHW], [-halfL + keyL, -keyHW], [-halfL + keyL, keyHW], [-halfL, keyHW]]);
+    line([[halfL, -keyHW], [halfL - keyL, -keyHW], [halfL - keyL, keyHW], [halfL, keyHW]]);
+
+    // Free throw circles
+    const ftPts = [];
+    for (let i = 0; i <= 64; i++) {
+        const a = (i / 64) * Math.PI * 2;
+        ftPts.push([Math.cos(a) * 6, Math.sin(a) * 6]);
+    }
+    line(ftPts.map(p => [p[0] + (-halfL + keyL), p[1]]));
+    line(ftPts.map(p => [p[0] + (halfL - keyL), p[1]]));
+
+    // 3-point lines
+    function threePointLine(side) {
+        const dir = side === 'left' ? -1 : 1;
+        const baseX = dir * halfL;
+        const pts = [];
+        const cornerZ = 22;
+        pts.push([baseX, -cornerZ]);
+
+        const arcCenter = baseX + dir * COURT.BACKBOARD_OFFSET;
+        for (let i = 0; i <= 40; i++) {
+            const frac = i / 40;
+            const startAngle = side === 'left' ? -Math.PI / 2 + 0.38 : Math.PI / 2 + 0.38;
+            const endAngle = side === 'left' ? Math.PI / 2 - 0.38 : -Math.PI / 2 - 0.38;
+            const a = startAngle + (endAngle - startAngle) * frac;
+            pts.push([arcCenter + Math.cos(a) * COURT.THREE_PT, Math.sin(a) * COURT.THREE_PT]);
+        }
+        pts.push([baseX, cornerZ]);
+        line(pts, paintMat);
+    }
+    threePointLine('left');
+    threePointLine('right');
+
+    // Restricted area arcs
+    function restrictedArc(side) {
+        const dir = side === 'left' ? -1 : 1;
+        const cx = dir * (halfL - COURT.BACKBOARD_OFFSET);
+        const pts = [];
+        for (let i = 0; i <= 32; i++) {
+            const startA = side === 'left' ? -Math.PI / 2 : Math.PI / 2;
+            const endA = side === 'left' ? Math.PI / 2 : -Math.PI / 2;
+            const a = startA + (endA - startA) * (i / 32);
+            pts.push([cx + Math.cos(a) * 4, Math.sin(a) * 4]);
+        }
+        line(pts);
+    }
+    restrictedArc('left');
+    restrictedArc('right');
+
+    return group;
+}
+
+// ========== HOOP ==========
+// === 3D BASKETBALL HOOP ===
+
+function createHoop(scene, side) {
+    // side: 'left' (-x) or 'right' (+x)
+    const dir = side === 'left' ? -1 : 1;
+    const group = new THREE.Group();
+
+    const halfL = COURT.LENGTH / 2;
+    const baseX = dir * (halfL - COURT.BACKBOARD_OFFSET);
+
+    // --- Support pole ---
+    const poleGeo = new THREE.CylinderGeometry(0.25, 0.3, COURT.RIM_HEIGHT + 2, 8);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x888888, metalness: 0.6, roughness: 0.3 });
+    const pole = new THREE.Mesh(poleGeo, poleMat);
+    pole.position.set(dir * (halfL + 1.5), (COURT.RIM_HEIGHT + 2) / 2, 0);
+    pole.castShadow = true;
+    group.add(pole);
+
+    // Horizontal arm
+    const armLen = 3.5;
+    const armGeo = new THREE.CylinderGeometry(0.15, 0.15, armLen, 8);
+    const arm = new THREE.Mesh(armGeo, poleMat);
+    arm.rotation.z = Math.PI / 2;
+    arm.position.set(dir * (halfL + 1.5 - armLen / 2), COURT.RIM_HEIGHT + 2, 0);
+    arm.castShadow = true;
+    group.add(arm);
+
+    // --- Backboard ---
+    const bbGeo = new THREE.BoxGeometry(0.15, COURT.BACKBOARD_HEIGHT, COURT.BACKBOARD_WIDTH);
+    const bbMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.4,
+        roughness: 0.1,
+        metalness: 0.1,
+        transmission: 0.5,
+    });
+    const backboard = new THREE.Mesh(bbGeo, bbMat);
+    backboard.position.set(baseX - dir * 0.5, COURT.RIM_HEIGHT + COURT.BACKBOARD_HEIGHT / 2 - 1, 0);
+    backboard.castShadow = true;
+    group.add(backboard);
+
+    // Backboard border (white frame)
+    const borderMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    const borderThick = 0.08;
+    // Top
+    const bt = new THREE.Mesh(new THREE.BoxGeometry(borderThick + 0.1, borderThick, COURT.BACKBOARD_WIDTH + borderThick * 2), borderMat);
+    bt.position.set(baseX - dir * 0.5, COURT.RIM_HEIGHT + COURT.BACKBOARD_HEIGHT - 1, 0);
+    group.add(bt);
+    // Bottom
+    const bb = bt.clone();
+    bb.position.y = COURT.RIM_HEIGHT - 1;
+    group.add(bb);
+    // Left
+    const bl = new THREE.Mesh(new THREE.BoxGeometry(borderThick + 0.1, COURT.BACKBOARD_HEIGHT, borderThick), borderMat);
+    bl.position.set(baseX - dir * 0.5, COURT.RIM_HEIGHT + COURT.BACKBOARD_HEIGHT / 2 - 1, -COURT.BACKBOARD_WIDTH / 2);
+    group.add(bl);
+    // Right
+    const br = bl.clone();
+    br.position.z = COURT.BACKBOARD_WIDTH / 2;
+    group.add(br);
+
+    // Backboard square (target box)
+    const sqSize = 1.5;
+    const sqMat = new THREE.LineBasicMaterial({ color: 0xff4444 });
+    const sqPts = [
+        new THREE.Vector3(baseX - dir * 0.42, COURT.RIM_HEIGHT, -sqSize / 2),
+        new THREE.Vector3(baseX - dir * 0.42, COURT.RIM_HEIGHT, sqSize / 2),
+        new THREE.Vector3(baseX - dir * 0.42, COURT.RIM_HEIGHT + sqSize, sqSize / 2),
+        new THREE.Vector3(baseX - dir * 0.42, COURT.RIM_HEIGHT + sqSize, -sqSize / 2),
+        new THREE.Vector3(baseX - dir * 0.42, COURT.RIM_HEIGHT, -sqSize / 2),
+    ];
+    const sqGeo = new THREE.BufferGeometry().setFromPoints(sqPts);
+    group.add(new THREE.Line(sqGeo, sqMat));
+
+    // --- Rim ---
+    const rimGeo = new THREE.TorusGeometry(COURT.RIM_RADIUS, 0.04, 8, 24);
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xff4400, metalness: 0.7, roughness: 0.3 });
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(baseX, COURT.RIM_HEIGHT, 0);
+    rim.castShadow = true;
+    group.add(rim);
+
+    // Rim connector (connects rim to backboard)
+    const connGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.7, 6);
+    const conn = new THREE.Mesh(connGeo, rimMat);
+    conn.rotation.z = Math.PI / 2;
+    conn.position.set(baseX - dir * 0.35, COURT.RIM_HEIGHT, 0);
+    group.add(conn);
+
+    // --- Net ---
+    createNet(group, baseX, COURT.RIM_HEIGHT, COURT.RIM_RADIUS);
+
+    // Store hoop position for scoring
+    group.userData = {
+        rimCenter: new THREE.Vector3(baseX, COURT.RIM_HEIGHT, 0),
+        rimRadius: COURT.RIM_RADIUS,
+        side: side,
+    };
+
+    scene.add(group);
+    return group;
+}
+
+function createNet(group, x, y, radius) {
+    const netMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.7,
+        roughness: 1,
+        side: THREE.DoubleSide,
+    });
+
+    const segments = 12;
+    const rings = 6;
+    const netHeight = 1.5;
+
+    for (let ring = 0; ring < rings; ring++) {
+        const t = ring / rings;
+        const nextT = (ring + 1) / rings;
+        const r1 = radius * (1 - t * 0.4);
+        const r2 = radius * (1 - nextT * 0.4);
+        const y1 = y - t * netHeight;
+        const y2 = y - nextT * netHeight;
+
+        for (let i = 0; i < segments; i++) {
+            const a1 = (i / segments) * Math.PI * 2;
+            const a2 = ((i + 1) / segments) * Math.PI * 2;
+
+            // Vertical string
+            const stringGeo = new THREE.CylinderGeometry(0.015, 0.015, netHeight / rings, 3);
+            const string = new THREE.Mesh(stringGeo, netMat);
+            string.position.set(
+                x + Math.cos(a1) * r1,
+                (y1 + y2) / 2,
+                Math.sin(a1) * r1
+            );
+            group.add(string);
+
+            // Horizontal ring
+            if (ring > 0) {
+                const pts = [];
+                const subSegs = 4;
+                for (let s = 0; s <= subSegs; s++) {
+                    const a = a1 + (a2 - a1) * (s / subSegs);
+                    pts.push(new THREE.Vector3(x + Math.cos(a) * r1, y1, Math.sin(a) * r1));
+                }
+                const ringGeo = new THREE.BufferGeometry().setFromPoints(pts);
+                const ringLine = new THREE.Line(ringGeo, new THREE.LineBasicMaterial({ color: 0xcccccc, transparent: true, opacity: 0.5 }));
+                group.add(ringLine);
+            }
+        }
+    }
+}
+
+// ========== BALL ==========
+// === 3D BASKETBALL ===
+
+function createBall(scene) {
+    const group = new THREE.Group();
+
+    const radius = 0.39; // ~9.4 inches, regulation basketball
+
+    // Ball body
+    const ballGeo = new THREE.SphereGeometry(radius, 24, 24);
+    const ballCanvas = createBallTexture();
+    const ballTex = new THREE.CanvasTexture(ballCanvas);
+    const ballMat = new THREE.MeshStandardMaterial({
+        map: ballTex,
+        roughness: 0.65,
+        metalness: 0.05,
+        bumpScale: 0.02,
+    });
+    const ball = new THREE.Mesh(ballGeo, ballMat);
+    ball.castShadow = true;
+    ball.receiveShadow = true;
+    group.add(ball);
+
+    // Shadow on ground
+    const shadowGeo = new THREE.CircleGeometry(radius * 1.2, 16);
+    const shadowMat = new THREE.MeshBasicMaterial({
+        color: 0x000000,
+        transparent: true,
+        opacity: 0.3,
+    });
+    const shadow = new THREE.Mesh(shadowGeo, shadowMat);
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.02;
+
+    // Ball physics state
+    group.userData = {
+        velocity: new THREE.Vector3(0, 0, 0),
+        angularVel: new THREE.Vector3(0, 0, 0),
+        radius: radius,
+        isHeld: false,
+        holder: null,
+        isShot: false,
+        isFree: false,   // loose ball
+        shadow: shadow,
+        gravity: -32,     // ft/s^2 (realistic)
+        bounciness: 0.65,
+        friction: 0.97,
+    };
+
+    scene.add(shadow);
+    scene.add(group);
+
+    return group;
+}
+
+function createBallTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    // Orange base
+    const gradient = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+    gradient.addColorStop(0, '#e67328');
+    gradient.addColorStop(0.3, '#d4631c');
+    gradient.addColorStop(0.7, '#c45518');
+    gradient.addColorStop(1, '#a84410');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Leather texture (dots)
+    for (let i = 0; i < 3000; i++) {
+        const x = Math.random() * canvas.width;
+        const y = Math.random() * canvas.height;
+        ctx.fillStyle = `rgba(${180 + Math.random() * 40}, ${80 + Math.random() * 30}, ${20 + Math.random() * 15}, ${0.1 + Math.random() * 0.15})`;
+        ctx.beginPath();
+        ctx.arc(x, y, 0.5 + Math.random() * 1.5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Seam lines (black channels)
+    ctx.strokeStyle = '#1a0800';
+    ctx.lineWidth = 3;
+
+    // Horizontal seam
+    ctx.beginPath();
+    ctx.moveTo(0, canvas.height / 2);
+    ctx.lineTo(canvas.width, canvas.height / 2);
+    ctx.stroke();
+
+    // Vertical seam
+    ctx.beginPath();
+    ctx.moveTo(canvas.width / 4, 0);
+    ctx.lineTo(canvas.width / 4, canvas.height);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(canvas.width * 3 / 4, 0);
+    ctx.lineTo(canvas.width * 3 / 4, canvas.height);
+    ctx.stroke();
+
+    // Curved seams
+    ctx.beginPath();
+    ctx.moveTo(canvas.width / 4, canvas.height / 2);
+    ctx.quadraticCurveTo(canvas.width / 2, canvas.height / 2 - 40, canvas.width * 3 / 4, canvas.height / 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(canvas.width / 4, canvas.height / 2);
+    ctx.quadraticCurveTo(canvas.width / 2, canvas.height / 2 + 40, canvas.width * 3 / 4, canvas.height / 2);
+    ctx.stroke();
+
+    return canvas;
+}
+
+function updateBallPhysics(ball, dt, hoops) {
+    const data = ball.userData;
+
+    if (data.isHeld) {
+        // Ball follows holder - handled in game engine
+        return;
+    }
+
+    // Apply gravity
+    data.velocity.y += data.gravity * dt;
+
+    // Update position
+    ball.position.x += data.velocity.x * dt;
+    ball.position.y += data.velocity.y * dt;
+    ball.position.z += data.velocity.z * dt;
+
+    // Spin the ball
+    ball.rotation.x += data.angularVel.x * dt;
+    ball.rotation.z += data.angularVel.z * dt;
+
+    // Floor bounce
+    if (ball.position.y - data.radius <= 0) {
+        ball.position.y = data.radius;
+        data.velocity.y = -data.velocity.y * data.bounciness;
+        data.velocity.x *= data.friction;
+        data.velocity.z *= data.friction;
+        data.angularVel.multiplyScalar(0.9);
+
+        // Stop tiny bounces
+        if (Math.abs(data.velocity.y) < 0.5) {
+            data.velocity.y = 0;
+        }
+    }
+
+    // Court boundaries
+    const halfL = 57; // COURT.LENGTH/2 + margin
+    const halfW = 35;
+    if (Math.abs(ball.position.x) > halfL) {
+        ball.position.x = Math.sign(ball.position.x) * halfL;
+        data.velocity.x *= -0.5;
+    }
+    if (Math.abs(ball.position.z) > halfW) {
+        ball.position.z = Math.sign(ball.position.z) * halfW;
+        data.velocity.z *= -0.5;
+    }
+
+    // Backboard collision
+    if (hoops) {
+        for (const hoop of hoops) {
+            const rimCenter = hoop.userData.rimCenter;
+            const bbX = rimCenter.x - Math.sign(rimCenter.x) * 0.5;
+
+            // Simple backboard check
+            if (Math.abs(ball.position.z) < 3 && Math.abs(ball.position.y - 11) < 2) {
+                const dx = ball.position.x - bbX;
+                if (Math.abs(dx) < data.radius + 0.1 && Math.sign(dx) !== Math.sign(rimCenter.x)) {
+                    data.velocity.x *= -0.6;
+                    ball.position.x = bbX + Math.sign(dx) * (data.radius + 0.15);
+                    data.velocity.y *= 0.85;
+                }
+            }
+
+            // Rim collision (simplified)
+            const dist = Math.sqrt(
+                (ball.position.x - rimCenter.x) ** 2 +
+                (ball.position.z - rimCenter.z) ** 2
+            );
+            const rimR = hoop.userData.rimRadius;
+            if (Math.abs(ball.position.y - rimCenter.y) < 0.5) {
+                if (Math.abs(dist - rimR) < data.radius + 0.08) {
+                    // Bounce off rim
+                    const nx = (ball.position.x - rimCenter.x) / dist;
+                    const nz = (ball.position.z - rimCenter.z) / dist;
+                    const dot = data.velocity.x * nx + data.velocity.z * nz;
+                    data.velocity.x -= 1.4 * dot * nx;
+                    data.velocity.z -= 1.4 * dot * nz;
+                    data.velocity.y *= 0.7;
+                    data.velocity.x *= 0.75;
+                    data.velocity.z *= 0.75;
+                }
+            }
+        }
+    }
+
+    // Update shadow
+    data.shadow.position.x = ball.position.x;
+    data.shadow.position.z = ball.position.z;
+    data.shadow.position.y = 0.02;
+    const shadowScale = Math.max(0.3, 1 - ball.position.y / 20);
+    data.shadow.scale.set(shadowScale, shadowScale, 1);
+    data.shadow.material.opacity = 0.3 * shadowScale;
+
+    // Air friction
+    data.velocity.multiplyScalar(0.999);
+
+    return data;
+}
+
+function checkScore(ball, hoops) {
+    const data = ball.userData;
+    if (!data.isShot) return null;
+
+    for (const hoop of hoops) {
+        const rimCenter = hoop.userData.rimCenter;
+        const rimR = hoop.userData.rimRadius;
+
+        // Ball must be going down and near rim height
+        if (data.velocity.y < 0 && Math.abs(ball.position.y - rimCenter.y) < 0.6) {
+            const dist = Math.sqrt(
+                (ball.position.x - rimCenter.x) ** 2 +
+                (ball.position.z - rimCenter.z) ** 2
+            );
+
+            if (dist < rimR * 0.75) {
+                // SCORE!
+                data.isShot = false;
+                data.isFree = true;
+                return hoop.userData.side;
+            }
+        }
+    }
+
+    // Ball is on ground = no longer a shot
+    if (ball.position.y <= data.radius + 0.5 && data.velocity.y <= 0) {
+        data.isShot = false;
+        data.isFree = true;
+    }
+
+    return null;
+}
+
+// ========== PLAYER ==========
+// === 3D PROCEDURAL PLAYER MODEL ===
+
+const SKIN_TONES = [0xf5d6b8, 0xd4a574, 0xc68642, 0x8d5524, 0x6b3a24, 0x4a2511];
+
+function createPlayerModel(playerData, teamColor1, teamColor2) {
+    const group = new THREE.Group();
+
+    // Scale based on height (inches -> game units)
+    const baseHeight = 6.0; // 6 feet = base
+    const heightScale = (playerData.height / 72) * baseHeight;
+    const bulkScale = 0.85 + (playerData.position === 'C' ? 0.25 : playerData.position === 'PF' ? 0.15 : 0);
+
+    const skinColor = SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)];
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.7 });
+    const jerseyMat = new THREE.MeshStandardMaterial({ color: teamColor1, roughness: 0.6 });
+    const shortsMat = new THREE.MeshStandardMaterial({ color: teamColor2 || teamColor1, roughness: 0.6 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.5 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.9 });
+
+    // Body proportions
+    const torsoH = heightScale * 0.3;
+    const torsoW = bulkScale * 0.8;
+    const torsoD = bulkScale * 0.45;
+    const legH = heightScale * 0.35;
+    const armH = heightScale * 0.28;
+    const headR = 0.4;
+    const limbW = 0.15 * bulkScale;
+
+    // --- Torso (Jersey) ---
+    const torsoGeo = new THREE.BoxGeometry(torsoW, torsoH, torsoD);
+    const torso = new THREE.Mesh(torsoGeo, jerseyMat);
+    torso.position.y = legH + torsoH / 2;
+    torso.castShadow = true;
+    group.add(torso);
+
+    // Jersey number
+    const numberCanvas = createNumberTexture(playerData.number, teamColor2 || '#ffffff');
+    const numberTex = new THREE.CanvasTexture(numberCanvas);
+    const numberMat = new THREE.MeshBasicMaterial({ map: numberTex, transparent: true });
+    const numberGeo = new THREE.PlaneGeometry(torsoW * 0.7, torsoH * 0.5);
+    const numberMesh = new THREE.Mesh(numberGeo, numberMat);
+    numberMesh.position.set(0, legH + torsoH / 2 + 0.05, torsoD / 2 + 0.01);
+    group.add(numberMesh);
+    // Back number
+    const numberBack = new THREE.Mesh(numberGeo, numberMat);
+    numberBack.position.set(0, legH + torsoH / 2 + 0.05, -torsoD / 2 - 0.01);
+    numberBack.rotation.y = Math.PI;
+    group.add(numberBack);
+
+    // --- Head ---
+    const headGeo = new THREE.SphereGeometry(headR, 12, 10);
+    const head = new THREE.Mesh(headGeo, skinMat);
+    head.position.y = legH + torsoH + headR * 0.8;
+    head.castShadow = true;
+    group.add(head);
+
+    // Hair (random style)
+    const hairStyle = Math.floor(Math.random() * 4);
+    if (hairStyle === 0) {
+        // Short flat top
+        const hairGeo = new THREE.BoxGeometry(headR * 1.6, headR * 0.4, headR * 1.6);
+        const hair = new THREE.Mesh(hairGeo, hairMat);
+        hair.position.y = head.position.y + headR * 0.7;
+        group.add(hair);
+    } else if (hairStyle === 1) {
+        // Mohawk
+        const hairGeo = new THREE.BoxGeometry(headR * 0.3, headR * 0.6, headR * 1.5);
+        const hair = new THREE.Mesh(hairGeo, hairMat);
+        hair.position.y = head.position.y + headR * 0.6;
+        group.add(hair);
+    } else if (hairStyle === 2) {
+        // Full hair
+        const hairGeo = new THREE.SphereGeometry(headR * 1.1, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2);
+        const hair = new THREE.Mesh(hairGeo, hairMat);
+        hair.position.y = head.position.y + headR * 0.1;
+        group.add(hair);
+    }
+    // Style 3 = bald
+
+    // Eyes (simple dots)
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const eyeGeo = new THREE.SphereGeometry(0.05, 6, 6);
+    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+    eyeL.position.set(-0.12, head.position.y + 0.05, headR * 0.85);
+    group.add(eyeL);
+    const eyeR = eyeL.clone();
+    eyeR.position.x = 0.12;
+    group.add(eyeR);
+
+    // --- Arms ---
+    const armParts = { left: [], right: [] };
+    for (const side of [-1, 1]) {
+        const label = side === -1 ? 'left' : 'right';
+
+        // Upper arm (jersey color)
+        const upperGeo = new THREE.CylinderGeometry(limbW, limbW * 0.9, armH * 0.5, 8);
+        const upper = new THREE.Mesh(upperGeo, jerseyMat);
+        upper.position.set(side * (torsoW / 2 + limbW * 0.5), legH + torsoH - armH * 0.25, 0);
+        upper.castShadow = true;
+        group.add(upper);
+
+        // Lower arm (skin)
+        const lowerGeo = new THREE.CylinderGeometry(limbW * 0.85, limbW * 0.75, armH * 0.5, 8);
+        const lower = new THREE.Mesh(lowerGeo, skinMat);
+        lower.position.set(side * (torsoW / 2 + limbW * 0.5), legH + torsoH - armH * 0.75, 0);
+        lower.castShadow = true;
+        group.add(lower);
+
+        // Hand
+        const handGeo = new THREE.SphereGeometry(limbW * 0.9, 6, 6);
+        const hand = new THREE.Mesh(handGeo, skinMat);
+        hand.position.set(side * (torsoW / 2 + limbW * 0.5), legH + torsoH - armH, 0);
+        group.add(hand);
+
+        armParts[label] = { upper, lower, hand };
+    }
+
+    // --- Legs ---
+    const legParts = { left: [], right: [] };
+    for (const side of [-1, 1]) {
+        const label = side === -1 ? 'left' : 'right';
+
+        // Upper leg (shorts)
+        const upperGeo = new THREE.CylinderGeometry(limbW * 1.3, limbW * 1.1, legH * 0.45, 8);
+        const upper = new THREE.Mesh(upperGeo, shortsMat);
+        upper.position.set(side * torsoW * 0.25, legH * 0.75, 0);
+        upper.castShadow = true;
+        group.add(upper);
+
+        // Lower leg (skin)
+        const lowerGeo = new THREE.CylinderGeometry(limbW * 1.0, limbW * 0.85, legH * 0.45, 8);
+        const lower = new THREE.Mesh(lowerGeo, skinMat);
+        lower.position.set(side * torsoW * 0.25, legH * 0.3, 0);
+        lower.castShadow = true;
+        group.add(lower);
+
+        // Shoe
+        const shoeGeo = new THREE.BoxGeometry(limbW * 2.2, 0.2, limbW * 3.2);
+        const shoe = new THREE.Mesh(shoeGeo, shoeMat);
+        shoe.position.set(side * torsoW * 0.25, 0.1, 0.15);
+        shoe.castShadow = true;
+        group.add(shoe);
+
+        legParts[label] = { upper, lower, shoe };
+    }
+
+    // --- Selection ring (shown for active player) ---
+    const ringGeo = new THREE.RingGeometry(0.8, 1.0, 24);
+    const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xffd700,
+        transparent: true,
+        opacity: 0.6,
+        side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    ring.visible = false;
+    group.add(ring);
+
+    // Store references for animation
+    group.userData = {
+        armParts,
+        legParts,
+        head,
+        torso,
+        ring,
+        heightScale,
+        baseY: 0,
+        animTime: Math.random() * 100,
+        isJumping: false,
+        jumpVelocity: 0,
+        playerData: playerData,
+    };
+
+    // Position tag (floating name)
+    const nameSprite = createTextSprite(playerData.name.split(' ')[1] || playerData.name, teamColor1);
+    nameSprite.position.y = legH + torsoH + headR * 2 + 0.5;
+    nameSprite.scale.set(2.5, 0.7, 1);
+    group.add(nameSprite);
+
+    return group;
+}
+
+function createNumberTexture(number, color) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.fillStyle = typeof color === 'number' ? `#${color.toString(16).padStart(6, '0')}` : color;
+    ctx.font = 'bold 72px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(number.toString(), 64, 64);
+    return canvas;
+}
+
+function createTextSprite(text, bgColor) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+
+    const colorHex = typeof bgColor === 'number' ? `#${bgColor.toString(16).padStart(6, '0')}` : bgColor;
+
+    ctx.fillStyle = colorHex;
+    ctx.globalAlpha = 0.7;
+    ctx.fillRect(0, 0, 256, 64);
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 28px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 128, 32);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    return new THREE.Sprite(mat);
+}
+
+function animatePlayer(model, state, dt) {
+    const data = model.userData;
+    data.animTime += dt;
+
+    const { armParts, legParts } = data;
+    const speed = state.speed || 0;
+    const isRunning = speed > 0.5;
+    const isDribbling = state.hasBall && !state.isShooting;
+    const isShooting = state.isShooting;
+
+    // Running animation
+    if (isRunning) {
+        const freq = 8 * Math.min(speed / 10, 1.5);
+        const amp = 0.3 * Math.min(speed / 8, 1);
+
+        // Leg swing
+        const legSwing = Math.sin(data.animTime * freq) * amp;
+        legParts.left.upper.position.z = 0 + legSwing * 1.5;
+        legParts.right.upper.position.z = 0 - legSwing * 1.5;
+        legParts.left.lower.position.z = 0 + legSwing * 1.0;
+        legParts.right.lower.position.z = 0 - legSwing * 1.0;
+        legParts.left.shoe.position.z = 0.15 + legSwing * 0.8;
+        legParts.right.shoe.position.z = 0.15 - legSwing * 0.8;
+
+        // Arm swing (opposite to legs)
+        if (!isDribbling && !isShooting) {
+            armParts.left.upper.position.z = 0 - legSwing * 1.2;
+            armParts.left.lower.position.z = 0 - legSwing * 0.8;
+            armParts.left.hand.position.z = 0 - legSwing * 0.6;
+            armParts.right.upper.position.z = 0 + legSwing * 1.2;
+            armParts.right.lower.position.z = 0 + legSwing * 0.8;
+            armParts.right.hand.position.z = 0 + legSwing * 0.6;
+        }
+
+        // Subtle body bob
+        model.position.y = data.baseY + Math.abs(Math.sin(data.animTime * freq)) * 0.1;
+    } else {
+        // Idle - reset legs
+        legParts.left.upper.position.z = 0;
+        legParts.right.upper.position.z = 0;
+        legParts.left.lower.position.z = 0;
+        legParts.right.lower.position.z = 0;
+        legParts.left.shoe.position.z = 0.15;
+        legParts.right.shoe.position.z = 0.15;
+
+        // Idle breathing
+        const breath = Math.sin(data.animTime * 2) * 0.03;
+        model.position.y = data.baseY + breath;
+    }
+
+    // Dribbling arm animation
+    if (isDribbling) {
+        const dribFreq = 6;
+        const dribble = Math.sin(data.animTime * dribFreq) * 0.5;
+        // Right hand dribbles
+        armParts.right.upper.position.z = 0.3;
+        armParts.right.lower.position.z = 0.3;
+        armParts.right.hand.position.y = data.heightScale * 0.35 + dribble * 0.5;
+        armParts.right.hand.position.z = 0.5;
+
+        // Left arm natural
+        armParts.left.upper.position.z = 0;
+        armParts.left.lower.position.z = 0;
+    }
+
+    // Shooting animation
+    if (isShooting) {
+        const shootPhase = state.shootCharge || 0; // 0-1
+        // Raise arms up
+        const raise = shootPhase;
+        armParts.right.upper.position.y = data.heightScale * 0.62 + raise * 1.5;
+        armParts.right.upper.position.z = raise * 0.8;
+        armParts.right.lower.position.y = data.heightScale * 0.62 + raise * 2.2;
+        armParts.right.lower.position.z = raise * 0.4;
+        armParts.right.hand.position.y = data.heightScale * 0.62 + raise * 2.8;
+        armParts.right.hand.position.z = raise * 0.2;
+
+        armParts.left.upper.position.y = data.heightScale * 0.62 + raise * 1.0;
+        armParts.left.upper.position.z = raise * 0.5;
+        armParts.left.lower.position.y = data.heightScale * 0.62 + raise * 1.5;
+        armParts.left.lower.position.z = raise * 0.3;
+    } else if (!isDribbling) {
+        // Reset arms
+        const resetSpeed = 5 * dt;
+        for (const side of ['left', 'right']) {
+            const baseY = data.heightScale * 0.62;
+            armParts[side].upper.position.y += (baseY - armParts[side].upper.position.y) * resetSpeed;
+            armParts[side].lower.position.y += (baseY - 0.3 - armParts[side].lower.position.y) * resetSpeed;
+            armParts[side].hand.position.y += (baseY - 0.6 - armParts[side].hand.position.y) * resetSpeed;
+        }
+    }
+
+    // Jumping
+    if (data.isJumping) {
+        data.jumpVelocity -= 30 * dt;
+        data.baseY += data.jumpVelocity * dt;
+        if (data.baseY <= 0) {
+            data.baseY = 0;
+            data.isJumping = false;
+            data.jumpVelocity = 0;
+        }
+    }
+}
+
+function playerJump(model, power) {
+    const data = model.userData;
+    if (!data.isJumping) {
+        data.isJumping = true;
+        data.jumpVelocity = power || 12;
+    }
+}
+
+function setPlayerSelected(model, selected) {
+    model.userData.ring.visible = selected;
+}
+
+// ========== CONTROLS ==========
+// === MULTI-PLATFORM INPUT CONTROLS ===
+// Supports: Keyboard, Xbox/Generic Gamepad (with vibration, D-pad, all buttons), Touch (Mobile)
+
+class Controls {
+    constructor() {
+        this.keys = {};
+
+        // Gamepad state
+        this.gamepadIndex = -1;      // index into navigator.getGamepads()
+        this.gamepadConnected = false;
+        this.gamepadName = '';
+        this._gpPrev = {};           // previous frame button states for edge detection
+
+        // Touch state
+        this.touch = {
+            joystick: { x: 0, y: 0, active: false },
+            shoot: false,
+            pass: false,
+            switchPlayer: false,
+            sprint: false,
+        };
+
+        // Unified input state (consumed by game engine)
+        this.move = { x: 0, z: 0 };
+        this.aim = { x: 0, z: 0 };  // right stick for shot aiming
+        this.actions = {
+            shoot: false,        // just pressed
+            shootHeld: false,    // held down
+            shootReleased: false,// just released
+            pass: false,
+            switchPlayer: false,
+            sprint: false,
+            steal: false,
+            pause: false,
+            confirm: false,      // A / Enter – for menus
+            cancel: false,       // B / Escape – for menus
+            menuUp: false,
+            menuDown: false,
+            menuLeft: false,
+            menuRight: false,
+        };
+        this._prevActions = {};
+        this._prevShootHeld = false;
+
+        // Vibration queue
+        this._vibrationQueue = [];
+
+        // Connection notification callback
+        this.onGamepadChange = null;
+
+        this.isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+            (navigator.maxTouchPoints && navigator.maxTouchPoints > 2);
+
+        this._setupKeyboard();
+        this._setupGamepad();
+        if (this.isMobile) {
+            this._setupTouch();
+        }
+    }
+
+    // ── Keyboard ──────────────────────────────────────────────
+
+    _setupKeyboard() {
+        const gameKeys = new Set([
+            'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyF',
+            'Space', 'ShiftLeft', 'ShiftRight', 'ArrowUp', 'ArrowDown',
+            'ArrowLeft', 'ArrowRight', 'Escape', 'Enter',
+        ]);
+        window.addEventListener('keydown', (e) => {
+            this.keys[e.code] = true;
+            if (gameKeys.has(e.code) && !e.target.closest('select, input, textarea')) {
+                e.preventDefault();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            this.keys[e.code] = false;
+        });
+    }
+
+    // ── Gamepad ───────────────────────────────────────────────
+
+    _setupGamepad() {
+        window.addEventListener('gamepadconnected', (e) => {
+            this.gamepadIndex = e.gamepad.index;
+            this.gamepadConnected = true;
+            this.gamepadName = e.gamepad.id;
+            this._gpPrev = {};
+            if (this.onGamepadChange) {
+                this.onGamepadChange(true, this._friendlyName(e.gamepad.id));
+            }
+        });
+
+        window.addEventListener('gamepaddisconnected', (e) => {
+            if (e.gamepad.index === this.gamepadIndex) {
+                this.gamepadIndex = -1;
+                this.gamepadConnected = false;
+                this.gamepadName = '';
+                this._gpPrev = {};
+                if (this.onGamepadChange) {
+                    this.onGamepadChange(false, '');
+                }
+            }
+        });
+    }
+
+    _friendlyName(rawId) {
+        const id = rawId.toLowerCase();
+        if (id.includes('xbox'))       return 'Xbox Controller';
+        if (id.includes('xinput'))     return 'Xbox Controller';
+        if (id.includes('045e'))       return 'Xbox Controller';  // Microsoft vendor ID
+        if (id.includes('dualshock'))  return 'PlayStation Controller';
+        if (id.includes('dualsense'))  return 'DualSense Controller';
+        if (id.includes('054c'))       return 'PlayStation Controller'; // Sony vendor ID
+        if (id.includes('pro controller')) return 'Pro Controller';
+        if (id.includes('057e'))       return 'Nintendo Controller'; // Nintendo vendor ID
+        return 'Gamepad';
+    }
+
+    /**
+     * Read the live gamepad snapshot. The Gamepad API requires polling;
+     * the object from the 'gamepadconnected' event goes stale.
+     */
+    _getGamepad() {
+        if (this.gamepadIndex < 0) return null;
+        const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+        return pads[this.gamepadIndex] || null;
+    }
+
+    // Standard Gamepad button indices (W3C "standard" mapping)
+    // https://w3c.github.io/gamepad/#remapping
+    static GP = {
+        A: 0,           // Bottom face button   (Xbox A / PS Cross)
+        B: 1,           // Right face button     (Xbox B / PS Circle)
+        X: 2,           // Left face button      (Xbox X / PS Square)
+        Y: 3,           // Top face button       (Xbox Y / PS Triangle)
+        LB: 4,          // Left bumper
+        RB: 5,          // Right bumper
+        LT: 6,          // Left trigger  (analog)
+        RT: 7,          // Right trigger  (analog)
+        BACK: 8,        // Back / Select / Share
+        START: 9,       // Start / Menu / Options
+        L3: 10,         // Left stick click
+        R3: 11,         // Right stick click
+        DPAD_UP: 12,
+        DPAD_DOWN: 13,
+        DPAD_LEFT: 14,
+        DPAD_RIGHT: 15,
+        HOME: 16,       // Xbox / PS button
+    };
+
+    /** True if button is currently pressed (analog triggers use threshold). */
+    _gpPressed(gp, idx) {
+        const btn = gp.buttons[idx];
+        if (!btn) return false;
+        // Analog triggers: treat > 0.3 as pressed
+        if (idx === Controls.GP.LT || idx === Controls.GP.RT) {
+            return btn.value > 0.3;
+        }
+        return btn.pressed;
+    }
+
+    /** True only on the frame the button transitions from up → down. */
+    _gpJustPressed(gp, idx) {
+        return this._gpPressed(gp, idx) && !this._gpPrev[idx];
+    }
+
+    /**
+     * Apply a response curve to stick input so small movements are more
+     * precise and full deflection still reaches 1.0.
+     */
+    _applyStickCurve(raw, deadzone) {
+        const abs = Math.abs(raw);
+        if (abs < deadzone) return 0;
+        // Remap [deadzone..1] → [0..1], then apply a gentle quadratic curve
+        const sign = Math.sign(raw);
+        const normalized = (abs - deadzone) / (1 - deadzone);
+        return sign * (normalized * normalized);  // quadratic feels natural
+    }
+
+    // ── Touch ─────────────────────────────────────────────────
+
+    _setupTouch() {
+        document.getElementById('touch-controls')?.classList.remove('hidden');
+
+        const joystickBase = document.getElementById('joystick-base');
+        const joystickThumb = document.getElementById('joystick-thumb');
+        if (!joystickBase) return;
+
+        let touchId = null;
+
+        const updateJoystick = (clientX, clientY) => {
+            const rect = joystickBase.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            const maxDist = rect.width / 2 - 25;
+
+            let dx = clientX - centerX;
+            let dy = clientY - centerY;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist > maxDist) {
+                dx = (dx / dist) * maxDist;
+                dy = (dy / dist) * maxDist;
+            }
+
+            joystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
+            this.touch.joystick.x = dx / maxDist;
+            this.touch.joystick.y = dy / maxDist;
+            this.touch.joystick.active = true;
+        };
+
+        joystickBase.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            const t = e.changedTouches[0];
+            touchId = t.identifier;
+            updateJoystick(t.clientX, t.clientY);
+        });
+        joystickBase.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            for (const t of e.changedTouches) {
+                if (t.identifier === touchId) updateJoystick(t.clientX, t.clientY);
+            }
+        });
+        const resetJoystick = (e) => {
+            for (const t of e.changedTouches) {
+                if (t.identifier === touchId) {
+                    joystickThumb.style.transform = 'translate(0, 0)';
+                    this.touch.joystick = { x: 0, y: 0, active: false };
+                    touchId = null;
+                }
+            }
+        };
+        joystickBase.addEventListener('touchend', resetJoystick);
+        joystickBase.addEventListener('touchcancel', resetJoystick);
+
+        this._touchButton('touch-shoot', 'shoot');
+        this._touchButton('touch-pass', 'pass');
+        this._touchButton('touch-switch', 'switchPlayer');
+        this._touchButton('touch-sprint', 'sprint');
+    }
+
+    _touchButton(id, prop) {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        btn.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[prop] = true; });
+        btn.addEventListener('touchend',   (e) => { e.preventDefault(); this.touch[prop] = false; });
+        btn.addEventListener('touchcancel',(e) => { e.preventDefault(); this.touch[prop] = false; });
+    }
+
+    // ── Per-frame update ──────────────────────────────────────
+
+    update() {
+        this._prevActions = { ...this.actions };
+        this._prevShootHeld = this._prevActions.shootHeld;
+
+        // Reset every action to false; sources below set them to true
+        for (const key of Object.keys(this.actions)) {
+            this.actions[key] = false;
+        }
+        this.move.x = 0;
+        this.move.z = 0;
+        this.aim.x = 0;
+        this.aim.z = 0;
+
+        this._readKeyboard();
+        this._readGamepad();
+        this._readTouch();
+        this._normalizeMove();
+        this._edgeDetect();
+        this._processVibration();
+    }
+
+    _readKeyboard() {
+        if (this.keys['KeyW'] || this.keys['ArrowUp'])    this.move.z -= 1;
+        if (this.keys['KeyS'] || this.keys['ArrowDown'])  this.move.z += 1;
+        if (this.keys['KeyA'] || this.keys['ArrowLeft'])  this.move.x -= 1;
+        if (this.keys['KeyD'] || this.keys['ArrowRight']) this.move.x += 1;
+
+        if (this.keys['Space'])                           this.actions.shootHeld = true;
+        if (this.keys['KeyE'])                            this.actions.pass = true;
+        if (this.keys['KeyQ'])                            this.actions.switchPlayer = true;
+        if (this.keys['ShiftLeft'] || this.keys['ShiftRight']) this.actions.sprint = true;
+        if (this.keys['KeyF'])                            this.actions.steal = true;
+        if (this.keys['Escape'])                          { this.actions.pause = true; this.actions.cancel = true; }
+        if (this.keys['Enter'])                           this.actions.confirm = true;
+
+        // Menu navigation (arrows double as menu nav)
+        if (this.keys['ArrowUp'])    this.actions.menuUp = true;
+        if (this.keys['ArrowDown'])  this.actions.menuDown = true;
+        if (this.keys['ArrowLeft'])  this.actions.menuLeft = true;
+        if (this.keys['ArrowRight']) this.actions.menuRight = true;
+    }
+
+    _readGamepad() {
+        const gp = this._getGamepad();
+        if (!gp) return;
+
+        const DEADZONE = 0.12;
+
+        // ── Left stick → movement ──
+        this.move.x += this._applyStickCurve(gp.axes[0], DEADZONE);
+        this.move.z += this._applyStickCurve(gp.axes[1], DEADZONE);
+
+        // ── Right stick → aim (for directing shots / passes) ──
+        if (gp.axes.length >= 4) {
+            this.aim.x = this._applyStickCurve(gp.axes[2], DEADZONE);
+            this.aim.z = this._applyStickCurve(gp.axes[3], DEADZONE);
+        }
+
+        // ── Face buttons (standard mapping) ──
+        if (this._gpPressed(gp, Controls.GP.A))  this.actions.shootHeld = true;   // A = Shoot / Jump / Block
+        if (this._gpPressed(gp, Controls.GP.B))  this.actions.pass = true;        // B = Pass
+        if (this._gpPressed(gp, Controls.GP.X))  this.actions.switchPlayer = true;// X = Switch player
+        if (this._gpPressed(gp, Controls.GP.Y))  this.actions.steal = true;       // Y = Steal
+
+        // ── Bumpers ──
+        if (this._gpPressed(gp, Controls.GP.LB)) this.actions.switchPlayer = true;// LB = also switch
+        if (this._gpPressed(gp, Controls.GP.RB)) this.actions.pass = true;        // RB = also pass (icon prompt)
+
+        // ── Triggers ──
+        if (this._gpPressed(gp, Controls.GP.RT)) this.actions.sprint = true;      // RT = Sprint
+        if (this._gpPressed(gp, Controls.GP.LT)) this.actions.shootHeld = true;   // LT = alternate shoot
+
+        // ── D-pad → movement + menu navigation ──
+        if (this._gpPressed(gp, Controls.GP.DPAD_UP))    { this.move.z -= 1; this.actions.menuUp = true; }
+        if (this._gpPressed(gp, Controls.GP.DPAD_DOWN))  { this.move.z += 1; this.actions.menuDown = true; }
+        if (this._gpPressed(gp, Controls.GP.DPAD_LEFT))  { this.move.x -= 1; this.actions.menuLeft = true; }
+        if (this._gpPressed(gp, Controls.GP.DPAD_RIGHT)) { this.move.x += 1; this.actions.menuRight = true; }
+
+        // ── Start / Back ──
+        if (this._gpPressed(gp, Controls.GP.START)) this.actions.pause = true;
+        if (this._gpPressed(gp, Controls.GP.BACK))  this.actions.cancel = true;
+
+        // ── Menu confirm / cancel (A and B also serve as confirm/cancel) ──
+        if (this._gpJustPressed(gp, Controls.GP.A)) this.actions.confirm = true;
+        if (this._gpJustPressed(gp, Controls.GP.B)) this.actions.cancel = true;
+
+        // Save button states for next-frame edge detection
+        for (let i = 0; i < gp.buttons.length; i++) {
+            this._gpPrev[i] = this._gpPressed(gp, i);
+        }
+    }
+
+    _readTouch() {
+        if (this.touch.joystick.active) {
+            this.move.x += this.touch.joystick.x;
+            this.move.z += this.touch.joystick.y;
+        }
+        if (this.touch.shoot)        this.actions.shootHeld = true;
+        if (this.touch.pass)         this.actions.pass = true;
+        if (this.touch.switchPlayer) this.actions.switchPlayer = true;
+        if (this.touch.sprint)       this.actions.sprint = true;
+    }
+
+    _normalizeMove() {
+        const mag = Math.sqrt(this.move.x ** 2 + this.move.z ** 2);
+        if (mag > 1) {
+            this.move.x /= mag;
+            this.move.z /= mag;
+        }
+    }
+
+    _edgeDetect() {
+        // shoot = just pressed this frame
+        this.actions.shoot = this.actions.shootHeld && !this._prevShootHeld;
+        // shootReleased = just let go this frame
+        this.actions.shootReleased = !this.actions.shootHeld && this._prevShootHeld;
+
+        // One-shot actions: suppress if already held last frame
+        if (this._prevActions.pass)         this.actions.pass = false;
+        if (this._prevActions.switchPlayer) this.actions.switchPlayer = false;
+        if (this._prevActions.steal)        this.actions.steal = false;
+        if (this._prevActions.pause)        this.actions.pause = false;
+        if (this._prevActions.confirm)      this.actions.confirm = false;
+        if (this._prevActions.cancel)       this.actions.cancel = false;
+        if (this._prevActions.menuUp)       this.actions.menuUp = false;
+        if (this._prevActions.menuDown)     this.actions.menuDown = false;
+        if (this._prevActions.menuLeft)     this.actions.menuLeft = false;
+        if (this._prevActions.menuRight)    this.actions.menuRight = false;
+    }
+
+    // ── Vibration / Haptics ───────────────────────────────────
+
+    /**
+     * Queue a rumble effect on the gamepad.
+     * @param {number} strongMag  – heavy motor 0-1
+     * @param {number} weakMag    – light motor 0-1
+     * @param {number} durationMs – length in milliseconds
+     */
+    vibrate(strongMag, weakMag, durationMs) {
+        this._vibrationQueue.push({ strongMag, weakMag, durationMs });
+    }
+
+    /** Convenience presets */
+    vibrateScore()  { this.vibrate(0.6, 0.8, 300); }
+    vibrateBlock()  { this.vibrate(1.0, 0.5, 200); }
+    vibrateSteal()  { this.vibrate(0.4, 0.6, 150); }
+    vibrateBounce() { this.vibrate(0.15, 0.3, 80); }
+
+    _processVibration() {
+        if (this._vibrationQueue.length === 0) return;
+        const gp = this._getGamepad();
+        if (!gp || !gp.vibrationActuator) return;
+
+        // Play the first queued effect (browser only allows one at a time)
+        const fx = this._vibrationQueue.shift();
+        try {
+            gp.vibrationActuator.playEffect('dual-rumble', {
+                startDelay: 0,
+                duration: fx.durationMs,
+                weakMagnitude: fx.weakMag,
+                strongMagnitude: fx.strongMag,
+            });
+        } catch (_) {
+            // Not all browsers support vibrationActuator.playEffect
+        }
+        // Drain the rest so we don't stack up
+        this._vibrationQueue.length = 0;
+    }
+
+    // ── Helpers ───────────────────────────────────────────────
+
+    showTouchControls(show) {
+        const el = document.getElementById('touch-controls');
+        if (el) el.classList.toggle('hidden', !show);
+    }
+
+    /** True if any gamepad has a non-zero input this frame. */
+    get gamepadActive() {
+        return this.gamepadConnected && (
+            Math.abs(this.move.x) > 0.05 ||
+            Math.abs(this.move.z) > 0.05 ||
+            this.actions.shootHeld ||
+            this.actions.confirm
+        );
+    }
+
+    destroy() {
+        // nothing persistent to clean up
+    }
+}
+
+// ========== AI ==========
+// === AI PLAYER BEHAVIOR ===
+
+class AI {
+    constructor() {
+        this.decisionTimer = {};
+        this.targetPositions = {};
+    }
+
+    update(players, ball, gameState, dt) {
+        const { possession, attackDir, offenseStrategy, defenseStrategy, pace } = gameState;
+
+        for (const p of players) {
+            if (p.isHuman) continue; // Skip human-controlled player
+
+            const id = p.id;
+            if (!this.decisionTimer[id]) this.decisionTimer[id] = 0;
+            this.decisionTimer[id] -= dt;
+
+            const isOnOffense = p.team === possession;
+            const hasBall = p.hasBall;
+
+            if (this.decisionTimer[id] <= 0) {
+                this.decisionTimer[id] = 0.3 + Math.random() * 0.5; // Decide every 0.3-0.8s
+                this._makeDecision(p, players, ball, gameState, isOnOffense, hasBall);
+            }
+
+            this._executeBehavior(p, ball, gameState, dt);
+        }
+    }
+
+    _makeDecision(p, players, ball, gameState, isOnOffense, hasBall) {
+        const { attackDir } = gameState;
+        const halfL = COURT.LENGTH / 2;
+
+        if (isOnOffense) {
+            if (hasBall) {
+                this._offenseBallHandler(p, players, gameState);
+            } else {
+                this._offenseOffBall(p, players, gameState);
+            }
+        } else {
+            this._defenseBehavior(p, players, ball, gameState);
+        }
+    }
+
+    _offenseBallHandler(p, players, gameState) {
+        const { attackDir, offenseStrategy, shotClock } = gameState;
+        const halfL = COURT.LENGTH / 2;
+        const hoopX = attackDir * (halfL - COURT.BACKBOARD_OFFSET);
+        const distToHoop = dist2D(p.x, p.z, hoopX, 0);
+
+        // Decision: shoot, drive, or pass
+        const shootSkill = p.stats.shooting / 100;
+        const threeSkill = p.stats.three / 100;
+        const isThreeRange = distToHoop > COURT.THREE_PT - 2 && distToHoop < COURT.THREE_PT + 5;
+        const isMidRange = distToHoop > 8 && distToHoop <= COURT.THREE_PT - 2;
+        const isClose = distToHoop <= 8;
+
+        // Shot clock urgency: get more aggressive when shot clock is low
+        const urgency = shotClock < 6 ? 2.5 : shotClock < 12 ? 1.4 : 1.0;
+
+        // Check if defended (nearby opponent)
+        const opponents = players.filter(t => t.team !== p.team);
+        let defended = false;
+        for (const opp of opponents) {
+            if (dist2D(p.x, p.z, opp.x, opp.z) < 3) { defended = true; break; }
+        }
+        const openBonus = defended ? 0.7 : 1.3; // Open shots are more likely to be taken
+
+        let shouldShoot = false;
+
+        if (isClose && Math.random() < shootSkill * 0.6 * urgency * openBonus) {
+            shouldShoot = true;
+        } else if (isMidRange && Math.random() < shootSkill * 0.2 * urgency * openBonus) {
+            shouldShoot = true;
+        } else if (isThreeRange && offenseStrategy === 'outside' && Math.random() < threeSkill * 0.35 * urgency * openBonus) {
+            shouldShoot = true;
+        } else if (isThreeRange && Math.random() < threeSkill * 0.15 * urgency * openBonus) {
+            shouldShoot = true;
+        }
+
+        // Must shoot if shot clock critical and have a reasonable look
+        if (shotClock < 4 && distToHoop < 35) {
+            shouldShoot = true;
+        }
+
+        if (shouldShoot) {
+            p.aiAction = 'shoot';
+            return;
+        }
+
+        // Pass to most open teammate (not random)
+        const teammates = players.filter(t => t.team === p.team && t.id !== p.id);
+        if (teammates.length > 0 && Math.random() < (p.stats.passing / 100) * 0.45) {
+            // Score each teammate by openness (distance to nearest defender) and position
+            const scored = teammates.map(t => {
+                let minDefDist = 100;
+                for (const opp of opponents) {
+                    const d = dist2D(t.x, t.z, opp.x, opp.z);
+                    if (d < minDefDist) minDefDist = d;
+                }
+                const tDist = dist2D(t.x, t.z, hoopX, 0);
+                return { player: t, score: minDefDist * 2 + (tDist < 20 ? 5 : 0) };
+            }).sort((a, b) => b.score - a.score);
+
+            p.aiAction = 'pass';
+            p.aiPassTarget = scored[0].player;
+            return;
+        }
+
+        // Drive to basket
+        p.aiAction = 'drive';
+        const jitter = (Math.random() - 0.5) * 10;
+        this.targetPositions[p.id] = {
+            x: hoopX - attackDir * (offenseStrategy === 'inside' ? 5 : 12),
+            z: jitter,
+        };
+    }
+
+    _offenseOffBall(p, players, gameState) {
+        const { attackDir, offenseStrategy } = gameState;
+        const halfL = COURT.LENGTH / 2;
+        const hoopX = attackDir * (halfL - COURT.BACKBOARD_OFFSET);
+
+        p.aiAction = 'move';
+
+        // Position based on strategy and role
+        const posIndex = ['PG', 'SG', 'SF', 'PF', 'C'].indexOf(p.position);
+        const offenseSpots = this._getOffenseSpots(attackDir, offenseStrategy);
+        const spot = offenseSpots[posIndex % offenseSpots.length];
+
+        // Add some randomness
+        this.targetPositions[p.id] = {
+            x: spot.x + (Math.random() - 0.5) * 4,
+            z: spot.z + (Math.random() - 0.5) * 4,
+        };
+    }
+
+    _getOffenseSpots(dir, strategy) {
+        const halfL = COURT.LENGTH / 2;
+        const hoopX = dir * (halfL - COURT.BACKBOARD_OFFSET);
+
+        if (strategy === 'inside') {
+            return [
+                { x: hoopX - dir * 18, z: 0 },      // PG top of key
+                { x: hoopX - dir * 12, z: -12 },     // SG wing
+                { x: hoopX - dir * 12, z: 12 },      // SF wing
+                { x: hoopX - dir * 5, z: -5 },       // PF low post
+                { x: hoopX - dir * 4, z: 3 },        // C low post
+            ];
+        } else if (strategy === 'outside') {
+            return [
+                { x: hoopX - dir * 25, z: 0 },       // PG beyond arc
+                { x: hoopX - dir * 22, z: -16 },     // SG corner 3
+                { x: hoopX - dir * 22, z: 16 },      // SF corner 3
+                { x: hoopX - dir * 20, z: -8 },      // PF wing 3
+                { x: hoopX - dir * 8, z: 0 },        // C high post
+            ];
+        } else if (strategy === 'fastbreak') {
+            return [
+                { x: hoopX - dir * 15, z: 0 },
+                { x: hoopX - dir * 8, z: -15 },
+                { x: hoopX - dir * 8, z: 15 },
+                { x: hoopX - dir * 5, z: -5 },
+                { x: hoopX - dir * 5, z: 5 },
+            ];
+        }
+        // balanced
+        return [
+            { x: hoopX - dir * 22, z: 0 },
+            { x: hoopX - dir * 18, z: -14 },
+            { x: hoopX - dir * 18, z: 14 },
+            { x: hoopX - dir * 8, z: -6 },
+            { x: hoopX - dir * 6, z: 4 },
+        ];
+    }
+
+    _defenseBehavior(p, players, ball, gameState) {
+        const { defenseStrategy, attackDir } = gameState;
+        const halfL = COURT.LENGTH / 2;
+        const defenseDir = -attackDir;
+        const ourHoopX = defenseDir * (halfL - COURT.BACKBOARD_OFFSET);
+
+        p.aiAction = 'defend';
+
+        if (defenseStrategy === 'man') {
+            // Find matching opponent
+            const opponents = players.filter(t => t.team !== p.team);
+            const posIndex = ['PG', 'SG', 'SF', 'PF', 'C'].indexOf(p.position);
+            const matchup = opponents[posIndex % opponents.length] || opponents[0];
+
+            if (matchup) {
+                // Stay between matchup and our hoop
+                const mx = matchup.x;
+                const mz = matchup.z;
+                this.targetPositions[p.id] = {
+                    x: mx + (ourHoopX - mx) * 0.2,
+                    z: mz * 0.9,
+                };
+
+                // Try to steal if very close (reduced from 3 to 2)
+                const d = dist2D(p.x, p.z, mx, mz);
+                if (d < 2 && matchup.hasBall && Math.random() < p.stats.defense / 1200) {
+                    p.aiAction = 'steal';
+                }
+            }
+        } else if (defenseStrategy === 'zone') {
+            // Zone positions
+            const zones = [
+                { x: ourHoopX - defenseDir * 18, z: 0 },
+                { x: ourHoopX - defenseDir * 12, z: -10 },
+                { x: ourHoopX - defenseDir * 12, z: 10 },
+                { x: ourHoopX - defenseDir * 5, z: -7 },
+                { x: ourHoopX - defenseDir * 5, z: 7 },
+            ];
+            const posIndex = ['PG', 'SG', 'SF', 'PF', 'C'].indexOf(p.position);
+            const zone = zones[posIndex % zones.length];
+
+            // Shift zone toward ball
+            const ballBias = 0.15;
+            this.targetPositions[p.id] = {
+                x: zone.x + (ball.position.x - zone.x) * ballBias,
+                z: zone.z + (ball.position.z - zone.z) * ballBias,
+            };
+        } else {
+            // Full court press - guard tightly
+            const opponents = players.filter(t => t.team !== p.team);
+            const posIndex = ['PG', 'SG', 'SF', 'PF', 'C'].indexOf(p.position);
+            const matchup = opponents[posIndex % opponents.length] || opponents[0];
+            if (matchup) {
+                this.targetPositions[p.id] = { x: matchup.x, z: matchup.z };
+                const d = dist2D(p.x, p.z, matchup.x, matchup.z);
+                if (d < 2 && matchup.hasBall && Math.random() < p.stats.defense / 900) {
+                    p.aiAction = 'steal';
+                }
+            }
+        }
+    }
+
+    _executeBehavior(p, ball, gameState, dt) {
+        const target = this.targetPositions[p.id];
+        if (!target && p.aiAction !== 'shoot' && p.aiAction !== 'steal') return;
+
+        const speedMult = (p.stats.speed / 100) * (gameState.pace === 'fast' ? 1.2 : gameState.pace === 'slow' ? 0.75 : 1.0);
+
+        if (p.aiAction === 'shoot') {
+            p.wantsShoot = true;
+        } else if (p.aiAction === 'pass') {
+            p.wantsPass = true;
+        } else if (p.aiAction === 'steal') {
+            p.wantsSteal = true;
+            if (target) {
+                this._moveToward(p, target, speedMult * 1.1, dt);
+            }
+        } else if (target) {
+            this._moveToward(p, target, speedMult, dt);
+        }
+    }
+
+    _moveToward(p, target, speedMult, dt) {
+        const dx = target.x - p.x;
+        const dz = target.z - p.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+
+        if (dist > 1) {
+            const speed = 12 * speedMult;
+            p.moveX = (dx / dist) * speed * dt;
+            p.moveZ = (dz / dist) * speed * dt;
+        } else {
+            p.moveX = 0;
+            p.moveZ = 0;
+        }
+    }
+}
+
+// ========== GAME ENGINE ==========
+// === GAME ENGINE - Core basketball game logic ===
+
+class GameEngine {
+    constructor(canvas) {
+        this.canvas = canvas;
+        this.scene = null;
+        this.camera = null;
+        this.renderer = null;
+        this.controls = new Controls();
+        this.ai = new AI();
+
+        this.isRunning = false;
+        this.isPaused = false;
+        this.gameState = null;
+        this.players = [];      // game state player objects
+        this.playerModels = []; // Three.js models
+        this.ball = null;
+        this.hoops = [];
+
+        this.shotCharge = 0;
+        this.isShooting = false;
+        this.shotReleased = false;
+
+        this.onScoreCallback = null;
+        this.onClockCallback = null;
+        this.onGameOverCallback = null;
+        this.onQuarterEndCallback = null;
+        this.onShotClockCallback = null;
+        this.onShotMeterCallback = null;
+        this._lastShotDist = 0;
+        this._lastShooterTeam = null;
+
+        this._initThree();
+    }
+
+    _initThree() {
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x0a0a1a);
+        this.scene.fog = new THREE.Fog(0x0a0a1a, 50, 80);
+
+        this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 200);
+        this.camera.position.set(0, 35, 45);
+        this.camera.lookAt(0, 0, 0);
+
+        this.renderer = new THREE.WebGLRenderer({
+            canvas: this.canvas,
+            antialias: true,
+            powerPreference: 'high-performance',
+        });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.0;
+
+        window.addEventListener('resize', () => {
+            this.camera.aspect = window.innerWidth / window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    }
+
+    startGame(homeTeam, awayTeam, strategy) {
+        // Clear old scene objects
+        this._clearScene();
+
+        this.gameState = {
+            homeTeam: homeTeam,
+            awayTeam: awayTeam,
+            homeScore: 0,
+            awayScore: 0,
+            quarter: 1,
+            maxQuarters: 4,
+            quarterTime: 300,    // 5 minutes per quarter (game seconds)
+            clock: 300,
+            shotClock: 24,
+            possession: 'home',  // 'home' or 'away'
+            attackDir: 1,        // 1 = attacking right hoop, -1 = attacking left
+            isPlaying: true,
+            lastScorer: null,
+            offenseStrategy: strategy?.offense || 'balanced',
+            defenseStrategy: strategy?.defense || 'man',
+            pace: strategy?.pace || 'normal',
+            inbound: true,
+            inboundTimer: 2,
+            justScored: false,
+            justScoredTimer: 0,
+            // Foul tracking
+            homeFouls: 0,
+            awayFouls: 0,
+            homeQuarterFouls: 0,
+            awayQuarterFouls: 0,
+            // Backcourt tracking
+            ballCrossedHalf: false,
+        };
+
+        // Build court
+        createCourt(this.scene);
+
+        // Build hoops
+        this.hoops = [
+            createHoop(this.scene, 'left'),
+            createHoop(this.scene, 'right'),
+        ];
+
+        // Build ball
+        this.ball = createBall(this.scene);
+        this.ball.position.set(0, 3, 0);
+
+        // Build players
+        this._createPlayers(homeTeam, awayTeam);
+
+        // Set initial possession
+        this._setupPossession('home', 1);
+
+        // Show touch controls on mobile
+        this.controls.showTouchControls(this.controls.isMobile);
+
+        // Start
+        this.isRunning = true;
+        this.isPaused = false;
+        this.shotCharge = 0;
+        this.isShooting = false;
+    }
+
+    _clearScene() {
+        const dispose = (obj) => {
+            if (obj.geometry) obj.geometry.dispose();
+            if (obj.material) {
+                if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+                else obj.material.dispose();
+            }
+            if (obj.children) {
+                [...obj.children].forEach(dispose);
+            }
+        };
+        while (this.scene.children.length > 0) {
+            const child = this.scene.children[0];
+            dispose(child);
+            this.scene.remove(child);
+        }
+        this.players = [];
+        this.playerModels = [];
+        this.hoops = [];
+    }
+
+    _createPlayers(homeTeam, awayTeam) {
+        const homeColor1 = parseInt(homeTeam.color1.replace('#', ''), 16);
+        const homeColor2 = parseInt(homeTeam.color2.replace('#', ''), 16);
+        const awayColor1 = parseInt(awayTeam.color1.replace('#', ''), 16);
+        const awayColor2 = parseInt(awayTeam.color2.replace('#', ''), 16);
+
+        const starters = ['PG', 'SG', 'SF', 'PF', 'C'];
+
+        // Home team (human controlled)
+        for (let i = 0; i < 5; i++) {
+            const pd = homeTeam.starters?.[i] || homeTeam.roster[i];
+            const model = createPlayerModel(pd, homeColor1, homeColor2);
+            this.scene.add(model);
+            this.playerModels.push(model);
+
+            this.players.push({
+                id: pd.id,
+                name: pd.name,
+                position: pd.position || starters[i],
+                team: 'home',
+                stats: pd.stats,
+                model: model,
+                x: 0, z: 0,
+                moveX: 0, moveZ: 0,
+                hasBall: false,
+                isHuman: i === 0, // Control PG by default
+                isControlled: i === 0,
+                aiAction: 'idle',
+                aiPassTarget: null,
+                wantsShoot: false,
+                wantsPass: false,
+                wantsSteal: false,
+                facing: 1,
+            });
+        }
+
+        // Away team (AI)
+        for (let i = 0; i < 5; i++) {
+            const pd = awayTeam.starters?.[i] || awayTeam.roster[i];
+            const model = createPlayerModel(pd, awayColor1, awayColor2);
+            this.scene.add(model);
+            this.playerModels.push(model);
+
+            this.players.push({
+                id: pd.id,
+                name: pd.name,
+                position: pd.position || starters[i],
+                team: 'away',
+                stats: pd.stats,
+                model: model,
+                x: 0, z: 0,
+                moveX: 0, moveZ: 0,
+                hasBall: false,
+                isHuman: false,
+                isControlled: false,
+                aiAction: 'idle',
+                aiPassTarget: null,
+                wantsShoot: false,
+                wantsPass: false,
+                wantsSteal: false,
+                facing: -1,
+            });
+        }
+
+        // Initial positions
+        this._positionPlayersForTipoff();
+    }
+
+    _positionPlayersForTipoff() {
+        const positions = [
+            { x: -8, z: -8 }, { x: -8, z: 8 }, { x: -15, z: 0 }, { x: -5, z: -14 }, { x: -2, z: 2 },
+            { x: 8, z: -8 }, { x: 8, z: 8 }, { x: 15, z: 0 }, { x: 5, z: -14 }, { x: 2, z: -2 },
+        ];
+        for (let i = 0; i < this.players.length; i++) {
+            const p = this.players[i];
+            const pos = positions[i];
+            p.x = pos.x;
+            p.z = pos.z;
+            p.model.position.set(p.x, 0, p.z);
+        }
+    }
+
+    _setupPossession(team, attackDir) {
+        this.gameState.possession = team;
+        this.gameState.attackDir = attackDir;
+        this.gameState.shotClock = 24;
+        this.gameState.inbound = true;
+        this.gameState.inboundTimer = 1.5;
+
+        // Give ball to point guard of possessing team
+        const pg = this.players.find(p => p.team === team && p.position === 'PG');
+        if (pg) {
+            this._giveBall(pg);
+        }
+
+        // Position teams for inbound
+        const dir = attackDir;
+        const halfL = COURT.LENGTH / 2;
+        const inboundX = -dir * (halfL - 10);
+
+        this.players.forEach((p, i) => {
+            if (p.team === team) {
+                const idx = this.players.filter(pp => pp.team === team).indexOf(p);
+                p.x = inboundX + dir * (idx * 5);
+                p.z = -10 + idx * 5;
+            } else {
+                const idx = this.players.filter(pp => pp.team !== team).indexOf(p);
+                p.x = dir * (5 + idx * 5);
+                p.z = -10 + idx * 5;
+            }
+            p.model.position.set(p.x, 0, p.z);
+        });
+    }
+
+    _giveBall(player) {
+        // Remove ball from everyone
+        this.players.forEach(p => p.hasBall = false);
+        player.hasBall = true;
+        this.ball.userData.isHeld = true;
+        this.ball.userData.holder = player;
+        this.ball.userData.isShot = false;
+        this.ball.userData.isFree = false;
+        this.ball.userData.velocity.set(0, 0, 0);
+    }
+
+    update(dt) {
+        if (!this.isRunning || this.isPaused) return;
+
+        const gs = this.gameState;
+        if (!gs || !gs.isPlaying) return;
+
+        // Cap dt
+        dt = Math.min(dt, 0.05);
+
+        // Update controls
+        this.controls.update();
+
+        // Inbound delay
+        if (gs.inbound) {
+            gs.inboundTimer -= dt;
+            if (gs.inboundTimer <= 0) {
+                gs.inbound = false;
+            }
+            this._updateBallPosition();
+            this._updateCamera(dt);
+            this.renderer.render(this.scene, this.camera);
+            return;
+        }
+
+        // Just scored celebration delay
+        if (gs.justScored) {
+            gs.justScoredTimer -= dt;
+            if (gs.justScoredTimer <= 0) {
+                gs.justScored = false;
+                // Switch possession
+                const newTeam = gs.lastScorer === 'home' ? 'away' : 'home';
+                const newDir = newTeam === 'home' ? 1 : -1;
+                this._setupPossession(newTeam, newDir);
+            }
+            this._updateBallPosition();
+            this._updateModels(dt);
+            this._updateCamera(dt);
+            this.renderer.render(this.scene, this.camera);
+            return;
+        }
+
+        // Game clock
+        gs.clock -= dt;
+        if (gs.clock <= 0) {
+            gs.clock = 0;
+            this._endQuarter();
+            return;
+        }
+
+        // Shot clock
+        gs.shotClock -= dt;
+        if (gs.shotClock <= 0) {
+            gs.shotClock = 0;
+            this._shotClockViolation();
+            return;
+        }
+
+        // --- Human input ---
+        this._handleHumanInput(dt);
+
+        // --- AI ---
+        this.ai.update(this.players, this.ball, {
+            possession: gs.possession,
+            attackDir: gs.attackDir,
+            offenseStrategy: gs.offenseStrategy,
+            defenseStrategy: gs.defenseStrategy,
+            pace: gs.pace,
+            shotClock: gs.shotClock,
+        }, dt);
+
+        // --- Process AI actions ---
+        this._processAIActions(dt);
+
+        // --- Move players ---
+        this._movePlayers(dt);
+
+        // --- Ball physics ---
+        this._updateBallPosition();
+        if (!this.ball.userData.isHeld) {
+            updateBallPhysics(this.ball, dt, this.hoops);
+        }
+
+        // --- Shot charge ---
+        if (this.isShooting) {
+            this.shotCharge += dt * 2.0; // Takes ~0.5s to fill
+            if (this.shotCharge > 1) this.shotCharge = 1;
+        }
+
+        // --- Check scoring ---
+        const scoredSide = checkScore(this.ball, this.hoops);
+        if (scoredSide) {
+            this._handleScore(scoredSide);
+        }
+
+        // --- Loose ball pickup ---
+        if (this.ball.userData.isFree && !this.ball.userData.isShot) {
+            this._checkBallPickup();
+        }
+
+        // --- Out of bounds check (ball on ground near boundary) ---
+        this._checkOutOfBounds();
+
+        // --- Backcourt violation check ---
+        this._checkBackcourt();
+
+        // --- Update visuals ---
+        this._updateModels(dt);
+        this._updateSelectionRings();
+        this._updateCamera(dt);
+
+        // --- Callbacks ---
+        if (this.onClockCallback) {
+            this.onClockCallback(formatTime(gs.clock), `Q${gs.quarter}`, Math.ceil(gs.shotClock));
+        }
+        if (this.onShotClockCallback) {
+            this.onShotClockCallback(Math.ceil(gs.shotClock));
+        }
+
+        // Render
+        this.renderer.render(this.scene, this.camera);
+    }
+
+    _handleHumanInput(dt) {
+        const ctrl = this.controls;
+        const activePlayer = this.players.find(p => p.isControlled);
+        if (!activePlayer) return;
+
+        // Movement
+        const speed = ctrl.actions.sprint ? 18 : 12;
+        const speedMult = activePlayer.stats.speed / 75;
+        activePlayer.moveX = ctrl.move.x * speed * speedMult * dt;
+        activePlayer.moveZ = ctrl.move.z * speed * speedMult * dt;
+
+        // Facing direction
+        if (ctrl.move.x !== 0 || ctrl.move.z !== 0) {
+            activePlayer.facing = ctrl.move.x > 0 ? 1 : ctrl.move.x < 0 ? -1 : activePlayer.facing;
+        }
+
+        // Shoot (hold to charge, release to fire)
+        if (ctrl.actions.shootHeld && activePlayer.hasBall && !this.isShooting) {
+            this.isShooting = true;
+            this.shotCharge = 0;
+            this.shotReleased = false;
+        }
+        if (this.isShooting && ctrl.actions.shootReleased && !this.shotReleased) {
+            this.shotReleased = true;
+            this._releaseShot(activePlayer, this.shotCharge);
+            this.isShooting = false;
+        }
+
+        // Shoot button for non-ball holders = jump/block
+        if (ctrl.actions.shoot && !activePlayer.hasBall) {
+            playerJump(activePlayer.model, 14);
+            this._tryBlock(activePlayer);
+        }
+
+        // Pass
+        if (ctrl.actions.pass && activePlayer.hasBall) {
+            this._pass(activePlayer);
+        }
+
+        // Switch player
+        if (ctrl.actions.switchPlayer) {
+            this._switchPlayer();
+        }
+
+        // Steal
+        if (ctrl.actions.steal && !activePlayer.hasBall) {
+            this._trySteal(activePlayer);
+        }
+    }
+
+    _processAIActions(dt) {
+        for (const p of this.players) {
+            if (p.isControlled) continue;
+
+            if (p.wantsShoot && p.hasBall) {
+                // AI shoots with variable quality
+                const quality = 0.3 + (p.stats.shooting / 100) * 0.5 + Math.random() * 0.2;
+                this._releaseShot(p, clamp(quality, 0.2, 0.95));
+                p.wantsShoot = false;
+            }
+
+            if (p.wantsPass && p.hasBall) {
+                if (p.aiPassTarget) {
+                    this._passTo(p, p.aiPassTarget);
+                }
+                p.wantsPass = false;
+                p.aiPassTarget = null;
+            }
+
+            if (p.wantsSteal) {
+                this._trySteal(p);
+                p.wantsSteal = false;
+            }
+        }
+    }
+
+    _releaseShot(player, charge) {
+        const gs = this.gameState;
+        const halfL = COURT.LENGTH / 2;
+        const hoopX = gs.attackDir * (halfL - COURT.BACKBOARD_OFFSET);
+        const hoopY = COURT.RIM_HEIGHT;
+
+        const dx = hoopX - player.x;
+        const dz = 0 - player.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+
+        // Sweet spot is narrower: 0.42-0.58 on the charge meter
+        const sweetDist = Math.abs(charge - 0.5);
+        const accuracy = Math.max(0, 1 - sweetDist * 4);
+
+        // Shot skill factor
+        const isThree = dist > COURT.THREE_PT;
+        const skillFactor = isThree
+            ? player.stats.three / 100
+            : player.stats.shooting / 100;
+
+        // Distance penalty: shots get harder the further out you are
+        const distPenalty = Math.max(0, (dist - 5) * 0.015); // 0 at 5ft, ~0.45 at 35ft
+
+        // Calculate shot quality (0-1): timing, skill, and distance all matter
+        const shotQuality = clamp(accuracy * 0.5 + skillFactor * 0.35 - distPenalty + 0.15, 0, 1);
+
+        // Check if defender is contesting the shot
+        const defenders = this.players.filter(p => p.team !== player.team);
+        let contested = 0;
+        for (const d of defenders) {
+            const defDist = dist2D(player.x, player.z, d.x, d.z);
+            if (defDist < 3) contested = Math.max(contested, 1 - defDist / 3);
+        }
+        const contestPenalty = contested * 0.2; // Up to 20% penalty for tight defense
+
+        const finalQuality = clamp(shotQuality - contestPenalty, 0, 1);
+
+        // Trajectory
+        const arcHeight = 6 + dist * 0.15;
+        const flightTime = 0.8 + dist * 0.025;
+        const vx = dx / flightTime;
+        const vz = dz / flightTime;
+        const vy = (hoopY - player.model.userData.heightScale * 0.8 + arcHeight) / flightTime + 0.5 * 32 * flightTime / 2;
+
+        // Inaccuracy: bad shots miss more, and a random factor can cause even good shots to rim out
+        const missAmount = (1 - finalQuality) * 6 + (1 - skillFactor) * 1.5;
+
+        this.ball.userData.isHeld = false;
+        this.ball.userData.holder = null;
+        this.ball.userData.isShot = true;
+        this.ball.userData.isFree = false;
+        this.ball.userData.velocity.set(
+            vx + (Math.random() - 0.5) * missAmount,
+            vy,
+            vz + (Math.random() - 0.5) * missAmount
+        );
+
+        player.hasBall = false;
+        this.ball.position.set(player.x, player.model.userData.heightScale * 0.9, player.z);
+
+        // Track shot distance for 2pt/3pt determination
+        this._lastShotDist = dist;
+        this._lastShooterTeam = player.team;
+
+        // Jump animation for shooter
+        playerJump(player.model, 10 + charge * 4);
+
+        // Update shot meter callback
+        if (this.onShotMeterCallback) {
+            this.onShotMeterCallback(charge, accuracy);
+        }
+    }
+
+    _pass(fromPlayer) {
+        // Find nearest teammate in facing direction
+        const teammates = this.players.filter(p => p.team === fromPlayer.team && p.id !== fromPlayer.id);
+        if (teammates.length === 0) return;
+
+        // Sort by distance weighted by facing direction
+        teammates.sort((a, b) => {
+            const da = dist2D(fromPlayer.x, fromPlayer.z, a.x, a.z);
+            const db = dist2D(fromPlayer.x, fromPlayer.z, b.x, b.z);
+            return da - db;
+        });
+
+        this._passTo(fromPlayer, teammates[0]);
+    }
+
+    _passTo(fromPlayer, toPlayer) {
+        const dx = toPlayer.x - fromPlayer.x;
+        const dz = toPlayer.z - fromPlayer.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const passSpeed = 20 + (fromPlayer.stats.passing / 100) * 20; // 20-40 speed
+
+        // Check if a defender is in the passing lane (can intercept)
+        const defenders = this.players.filter(p => p.team !== fromPlayer.team);
+        let intercepted = false;
+        for (const def of defenders) {
+            // Project defender position onto pass line
+            const pdx = def.x - fromPlayer.x;
+            const pdz = def.z - fromPlayer.z;
+            const t = clamp((pdx * dx + pdz * dz) / (dist * dist), 0.1, 0.9);
+            const closestX = fromPlayer.x + dx * t;
+            const closestZ = fromPlayer.z + dz * t;
+            const dToDef = dist2D(def.x, def.z, closestX, closestZ);
+
+            if (dToDef < 1.5) {
+                // Defender is in the lane - chance of interception based on their defense stat
+                const interceptChance = (def.stats.defense / 100) * 0.25 * (1 - fromPlayer.stats.passing / 150);
+                if (Math.random() < interceptChance) {
+                    intercepted = true;
+                    fromPlayer.hasBall = false;
+                    this._giveBall(def);
+                    const gs = this.gameState;
+                    gs.possession = def.team;
+                    gs.attackDir = def.team === 'home' ? 1 : -1;
+                    gs.shotClock = 24;
+                    gs.ballCrossedHalf = false;
+                    break;
+                }
+            }
+        }
+
+        if (!intercepted) {
+            fromPlayer.hasBall = false;
+            this.ball.userData.isHeld = false;
+            this.ball.userData.holder = null;
+            this.ball.userData.isFree = true;
+            this.ball.userData.isShot = false;
+
+            // Add slight inaccuracy based on passing stat (lower stat = more off-target)
+            const passError = (1 - fromPlayer.stats.passing / 100) * 1.5;
+
+            this.ball.position.set(fromPlayer.x, 4, fromPlayer.z);
+            this.ball.userData.velocity.set(
+                (dx / dist) * passSpeed + (Math.random() - 0.5) * passError,
+                2,
+                (dz / dist) * passSpeed + (Math.random() - 0.5) * passError
+            );
+        }
+    }
+
+    _trySteal(defender) {
+        const opponents = this.players.filter(p => p.team !== defender.team && p.hasBall);
+        for (const opp of opponents) {
+            const d = dist2D(defender.x, defender.z, opp.x, opp.z);
+            if (d < 1.8) { // Tight radius - must be close to steal
+                const stealChance = (defender.stats.defense / 100) * 0.08;
+                if (Math.random() < stealChance) {
+                    opp.hasBall = false;
+                    this._giveBall(defender);
+                    this.controls.vibrateSteal();
+                    const gs = this.gameState;
+                    gs.possession = defender.team;
+                    gs.attackDir = defender.team === 'home' ? 1 : -1;
+                    gs.shotClock = 24;
+                    gs.ballCrossedHalf = false;
+                } else if (Math.random() < 0.15) {
+                    // Failed steal attempt = reaching foul
+                    this._callFoul(defender);
+                }
+            }
+        }
+    }
+
+    _tryBlock(blocker) {
+        if (!this.ball.userData.isShot) return;
+        const d = dist2D(blocker.x, blocker.z, this.ball.position.x, this.ball.position.z);
+        // Must be close and ball must be in reachable height
+        const heightDiff = Math.abs(this.ball.position.y - (blocker.model.userData.heightScale + (blocker.model.userData.baseY || 0)));
+        if (d < 2.5 && this.ball.position.y < 12 && heightDiff < 4) {
+            const blockChance = (blocker.stats.defense / 100) * 0.15;
+            if (Math.random() < blockChance) {
+                this.ball.userData.velocity.set(
+                    (Math.random() - 0.5) * 15,
+                    -5,
+                    (Math.random() - 0.5) * 15
+                );
+                this.ball.userData.isShot = false;
+                this.ball.userData.isFree = true;
+                this.controls.vibrateBlock();
+            }
+        }
+    }
+
+    _callFoul(foulingPlayer) {
+        const gs = this.gameState;
+        if (foulingPlayer.team === 'home') {
+            gs.homeFouls++;
+            gs.homeQuarterFouls++;
+        } else {
+            gs.awayFouls++;
+            gs.awayQuarterFouls++;
+        }
+        // In bonus (5+ team fouls in quarter): give ball and reset shot clock
+        // For simplicity, fouls just reset possession with fresh shot clock
+        const fouledTeam = foulingPlayer.team === 'home' ? 'away' : 'home';
+        gs.shotClock = 24;
+        // Give ball to the fouled team's PG
+        const pg = this.players.find(p => p.team === fouledTeam && p.position === 'PG');
+        if (pg) this._giveBall(pg);
+    }
+
+    _switchPlayer() {
+        const currentActive = this.players.find(p => p.isControlled);
+        if (!currentActive) return;
+
+        const homeTeamPlayers = this.players.filter(p => p.team === 'home');
+        const currentIdx = homeTeamPlayers.indexOf(currentActive);
+        const nextIdx = (currentIdx + 1) % homeTeamPlayers.length;
+
+        currentActive.isControlled = false;
+        currentActive.isHuman = false;
+        homeTeamPlayers[nextIdx].isControlled = true;
+        homeTeamPlayers[nextIdx].isHuman = true;
+    }
+
+    _checkBallPickup() {
+        const ballPos = this.ball.position;
+        if (ballPos.y > 4) return; // Ball too high
+
+        // Sort players by distance, weighted by rebounding stat (higher rebound = bigger pickup radius)
+        const candidates = this.players.map(p => {
+            const d = dist2D(p.x, p.z, ballPos.x, ballPos.z);
+            const rebBonus = (p.stats.rebounding || 60) / 100; // 0.3-0.99
+            const effectiveRange = 1.5 + rebBonus * 1.5; // 1.8 to 3.0 range
+            return { player: p, dist: d, range: effectiveRange };
+        }).filter(c => c.dist < c.range).sort((a, b) => {
+            // Within range, higher rebounding stat wins ties
+            const aDiff = a.dist - a.range;
+            const bDiff = b.dist - b.range;
+            return aDiff - bDiff;
+        });
+
+        if (candidates.length > 0) {
+            const p = candidates[0].player;
+            const gs = this.gameState;
+            const prevTeam = gs.possession;
+            this._giveBall(p);
+
+            if (p.team !== prevTeam) {
+                // Defensive rebound / turnover: full 24-second shot clock
+                gs.possession = p.team;
+                gs.attackDir = p.team === 'home' ? 1 : -1;
+                gs.shotClock = 24;
+                gs.ballCrossedHalf = false;
+            } else {
+                // Offensive rebound: 14-second shot clock reset (NBA rule)
+                gs.shotClock = Math.max(gs.shotClock, 14);
+            }
+        }
+    }
+
+    _movePlayers(dt) {
+        const halfL = COURT.LENGTH / 2 - 1;
+        const halfW = COURT.WIDTH / 2 - 1;
+
+        for (const p of this.players) {
+            p.x += p.moveX;
+            p.z += p.moveZ;
+
+            // Clamp to court
+            p.x = clamp(p.x, -halfL, halfL);
+            p.z = clamp(p.z, -halfW, halfW);
+
+            // Player collision (simple)
+            for (const other of this.players) {
+                if (other.id === p.id) continue;
+                const d = dist2D(p.x, p.z, other.x, other.z);
+                if (d < 1.5 && d > 0.01) {
+                    const push = (1.5 - d) / 2;
+                    const nx = (p.x - other.x) / d;
+                    const nz = (p.z - other.z) / d;
+                    p.x += nx * push;
+                    p.z += nz * push;
+                    other.x -= nx * push;
+                    other.z -= nz * push;
+                }
+            }
+
+            // Update model position
+            p.model.position.x = p.x;
+            p.model.position.z = p.z;
+
+            // Face direction of movement
+            if (Math.abs(p.moveX) > 0.01 || Math.abs(p.moveZ) > 0.01) {
+                const angle = Math.atan2(p.moveX, p.moveZ);
+                p.model.rotation.y = angle;
+            }
+
+            // Reset move
+            p.moveX = 0;
+            p.moveZ = 0;
+        }
+    }
+
+    _updateBallPosition() {
+        const data = this.ball.userData;
+        if (data.isHeld && data.holder) {
+            const h = data.holder;
+            const offset = h.model.userData.heightScale * 0.55;
+            // Ball in front of player at hand height
+            const angle = h.model.rotation.y;
+            this.ball.position.set(
+                h.x + Math.sin(angle) * 0.8,
+                offset + Math.sin(Date.now() * 0.008) * 0.3, // Dribble bounce
+                h.z + Math.cos(angle) * 0.8
+            );
+            // Update shadow
+            data.shadow.position.set(h.x, 0.02, h.z);
+        }
+    }
+
+    _updateModels(dt) {
+        for (const p of this.players) {
+            const speed = Math.sqrt(p.moveX ** 2 + p.moveZ ** 2) / dt;
+            animatePlayer(p.model, {
+                speed: speed,
+                hasBall: p.hasBall,
+                isShooting: this.isShooting && p.isControlled,
+                shootCharge: this.shotCharge,
+            }, dt);
+        }
+    }
+
+    _updateSelectionRings() {
+        for (const p of this.players) {
+            setPlayerSelected(p.model, p.isControlled);
+        }
+    }
+
+    _updateCamera(dt) {
+        // Follow the ball with smooth camera
+        const target = this.ball.position;
+        const controlledPlayer = this.players.find(p => p.isControlled);
+
+        // Camera position: elevated side view following the action
+        let targetX = target.x * 0.3;
+        let targetZ = 0;
+
+        if (controlledPlayer) {
+            targetX = (target.x + controlledPlayer.x) / 2 * 0.3;
+        }
+
+        const camX = this.camera.position.x + (targetX - this.camera.position.x) * 2 * dt;
+        const camY = 28 + Math.abs(target.x) * 0.1;
+        const camZ = 38;
+
+        this.camera.position.set(camX, camY, camZ);
+        this.camera.lookAt(targetX, 2, 0);
+    }
+
+    _handleScore(side) {
+        const gs = this.gameState;
+
+        // Validate: the ball must go through the CORRECT basket
+        // Home attacks right when attackDir=1, away attacks right when attackDir=-1
+        const shooterTeam = this._lastShooterTeam || gs.possession;
+        const expectedSide = (shooterTeam === 'home')
+            ? (gs.attackDir === 1 ? 'right' : 'left')
+            : (gs.attackDir === 1 ? 'left' : 'right');
+
+        // If scored on wrong basket, give points to the other team
+        let scoringTeam;
+        if (side === expectedSide) {
+            scoringTeam = shooterTeam;
+        } else {
+            scoringTeam = shooterTeam === 'home' ? 'away' : 'home';
+        }
+
+        // Use last shot distance to determine 2 or 3 pointer
+        const points = (side !== expectedSide) ? 2 : // Own-basket always 2
+            (this._lastShotDist > COURT.THREE_PT ? 3 : 2);
+        this._lastShotDist = 0;
+
+        if (scoringTeam === 'home') {
+            gs.homeScore += points;
+        } else {
+            gs.awayScore += points;
+        }
+
+        gs.lastScorer = scoringTeam;
+        gs.justScored = true;
+        gs.justScoredTimer = 2;
+        gs.ballCrossedHalf = false; // Reset backcourt tracking
+        this.controls.vibrateScore();
+
+        if (this.onScoreCallback) {
+            this.onScoreCallback(gs.homeScore, gs.awayScore, scoringTeam, points);
+        }
+    }
+
+    _shotClockViolation() {
+        const gs = this.gameState;
+        const newTeam = gs.possession === 'home' ? 'away' : 'home';
+        const newDir = newTeam === 'home' ? 1 : -1;
+        this._setupPossession(newTeam, newDir);
+    }
+
+    _checkOutOfBounds() {
+        const gs = this.gameState;
+        const ballPos = this.ball.position;
+        const halfL = COURT.LENGTH / 2;
+        const halfW = COURT.WIDTH / 2;
+
+        // Only check when ball is held and near ground level
+        const holder = this.players.find(p => p.hasBall);
+        if (!holder) return;
+
+        // Player stepped out of bounds
+        if (Math.abs(holder.x) > halfL || Math.abs(holder.z) > halfW) {
+            const otherTeam = holder.team === 'home' ? 'away' : 'home';
+            const newDir = otherTeam === 'home' ? 1 : -1;
+            this._setupPossession(otherTeam, newDir);
+        }
+    }
+
+    _checkBackcourt() {
+        const gs = this.gameState;
+        const holder = this.players.find(p => p.hasBall);
+        if (!holder || holder.team !== gs.possession) return;
+
+        const halfCourt = 0;
+        const dir = gs.attackDir;
+
+        // Check if ball has crossed halfcourt
+        if (dir === 1 && holder.x > halfCourt) {
+            gs.ballCrossedHalf = true;
+        } else if (dir === -1 && holder.x < halfCourt) {
+            gs.ballCrossedHalf = true;
+        }
+
+        // Backcourt violation: crossed halfcourt then went back
+        if (gs.ballCrossedHalf) {
+            const inBackcourt = (dir === 1 && holder.x < halfCourt - 1) ||
+                                (dir === -1 && holder.x > halfCourt + 1);
+            if (inBackcourt) {
+                // Turnover
+                const otherTeam = gs.possession === 'home' ? 'away' : 'home';
+                const newDir = otherTeam === 'home' ? 1 : -1;
+                this._setupPossession(otherTeam, newDir);
+            }
+        }
+    }
+
+    _endQuarter() {
+        const gs = this.gameState;
+        // Reset quarter fouls
+        gs.homeQuarterFouls = 0;
+        gs.awayQuarterFouls = 0;
+
+        if (gs.quarter >= gs.maxQuarters) {
+            // Check for tie -> overtime
+            if (gs.homeScore === gs.awayScore) {
+                gs.maxQuarters++;
+                gs.clock = 150; // 2.5 min overtime
+                gs.quarter++;
+                gs.shotClock = 24;
+                // Alternate OT possession: team that didn't start previous period
+                const otTeam = gs.quarter % 2 === 0 ? 'away' : 'home';
+                const otDir = otTeam === 'home' ? 1 : -1;
+                this._setupPossession(otTeam, otDir);
+                if (this.onQuarterEndCallback) {
+                    this.onQuarterEndCallback(gs.quarter, true);
+                }
+            } else {
+                gs.isPlaying = false;
+                if (this.onGameOverCallback) {
+                    this.onGameOverCallback(gs.homeScore, gs.awayScore);
+                }
+            }
+        } else {
+            gs.quarter++;
+            gs.clock = gs.quarterTime;
+            gs.shotClock = 24;
+            // Alternate possession each quarter
+            const team = gs.quarter % 2 === 0 ? 'away' : 'home';
+            const dir = team === 'home' ? 1 : -1;
+            this._setupPossession(team, dir);
+
+            if (this.onQuarterEndCallback) {
+                this.onQuarterEndCallback(gs.quarter, false);
+            }
+        }
+    }
+
+    pause() {
+        this.isPaused = true;
+    }
+
+    resume() {
+        this.isPaused = false;
+    }
+
+    stop() {
+        this.isRunning = false;
+        this.controls.showTouchControls(false);
+    }
+
+    getActivePlayer() {
+        return this.players.find(p => p.isControlled);
+    }
+
+    getScores() {
+        if (!this.gameState) return { home: 0, away: 0 };
+        return { home: this.gameState.homeScore, away: this.gameState.awayScore };
+    }
+
+    renderIdle() {
+        // Render a spinning court view for menus
+        if (!this.scene.children.length) {
+            createCourt(this.scene);
+            createHoop(this.scene, 'left');
+            createHoop(this.scene, 'right');
+        }
+        const t = Date.now() * 0.0003;
+        this.camera.position.set(Math.cos(t) * 50, 25, Math.sin(t) * 50);
+        this.camera.lookAt(0, 3, 0);
+        this.renderer.render(this.scene, this.camera);
+    }
+}
+
+// ========== DRAFT ==========
+// === PLAYER DRAFT SYSTEM ===
+
+class DraftSystem {
+    constructor() {
+        this.playerPool = [];
+        this.teams = [];
+        this.currentPick = 0;
+        this.currentRound = 0;
+        this.totalRounds = 3; // 3 rounds = 15 players per team
+        this.humanTeamIndex = 0;
+        this.selectedPlayer = null;
+        this.onDraftComplete = null;
+        this.onPickMade = null;
+    }
+
+    initialize(numTeams = 8) {
+        // Generate player pool (much larger than needed)
+        this.playerPool = [];
+        const playersPerPosition = numTeams * 2; // ~16 players per position
+        for (const pos of POSITIONS) {
+            for (let i = 0; i < playersPerPosition; i++) {
+                this.playerPool.push(generatePlayer(pos));
+            }
+        }
+        // Sort by overall
+        this.playerPool.sort((a, b) => b.overall - a.overall);
+
+        // Initialize teams
+        this.teams = [];
+        for (let i = 0; i < numTeams; i++) {
+            this.teams.push({
+                ...TEAM_DATA[i],
+                roster: [],
+                index: i,
+            });
+        }
+
+        this.currentRound = 1;
+        this.currentPick = 0;
+        this.humanTeamIndex = 0; // Player is first team
+    }
+
+    get isHumanTurn() {
+        return this.getCurrentTeamIndex() === this.humanTeamIndex;
+    }
+
+    getCurrentTeamIndex() {
+        // Snake draft: round 1 goes 0-7, round 2 goes 7-0, round 3 goes 0-7...
+        if (this.currentRound % 2 === 1) {
+            return this.currentPick;
+        } else {
+            return this.teams.length - 1 - this.currentPick;
+        }
+    }
+
+    get isDraftOver() {
+        return this.currentRound > this.totalRounds;
+    }
+
+    selectPlayer(playerId) {
+        this.selectedPlayer = this.playerPool.find(p => p.id === playerId);
+    }
+
+    draftSelectedPlayer() {
+        if (!this.selectedPlayer) return null;
+        return this.draftPlayer(this.selectedPlayer.id);
+    }
+
+    draftPlayer(playerId) {
+        const player = this.playerPool.find(p => p.id === playerId);
+        if (!player) return null;
+
+        const teamIdx = this.getCurrentTeamIndex();
+        const team = this.teams[teamIdx];
+
+        // Add to roster
+        team.roster.push(player);
+
+        // Remove from pool
+        this.playerPool = this.playerPool.filter(p => p.id !== playerId);
+
+        const pick = { player, team, round: this.currentRound, pick: this.currentPick + 1 };
+
+        if (this.onPickMade) {
+            this.onPickMade(pick);
+        }
+
+        // Advance
+        this.currentPick++;
+        if (this.currentPick >= this.teams.length) {
+            this.currentPick = 0;
+            this.currentRound++;
+        }
+
+        // AI picks
+        if (!this.isDraftOver && !this.isHumanTurn) {
+            this._aiPick();
+        }
+
+        if (this.isDraftOver && this.onDraftComplete) {
+            this.onDraftComplete(this.teams);
+        }
+
+        this.selectedPlayer = null;
+        return pick;
+    }
+
+    _aiPick() {
+        while (!this.isDraftOver && !this.isHumanTurn) {
+            const teamIdx = this.getCurrentTeamIndex();
+            const team = this.teams[teamIdx];
+
+            // AI drafts: fill positions first, then best available
+            const neededPositions = this._getTeamNeeds(team);
+            let pick;
+
+            if (neededPositions.length > 0) {
+                // Find best player at needed position
+                pick = this.playerPool.find(p => neededPositions.includes(p.position));
+            }
+            if (!pick) {
+                // Best available
+                pick = this.playerPool[0];
+            }
+            if (!pick) break;
+
+            this.draftPlayer(pick.id);
+        }
+    }
+
+    _getTeamNeeds(team) {
+        const posCount = {};
+        POSITIONS.forEach(p => posCount[p] = 0);
+        team.roster.forEach(p => posCount[p.position]++);
+
+        const needs = [];
+        POSITIONS.forEach(p => {
+            if (posCount[p] < 1) needs.push(p); // Need at least 1 of each
+        });
+        if (needs.length === 0) {
+            POSITIONS.forEach(p => {
+                if (posCount[p] < 2) needs.push(p); // Then 2 of each
+            });
+        }
+        return needs;
+    }
+
+    getHumanRoster() {
+        return this.teams[this.humanTeamIndex].roster;
+    }
+
+    renderPlayerPool(container) {
+        container.innerHTML = '';
+        const pool = this.playerPool.slice(0, 30); // Show top 30
+
+        for (const p of pool) {
+            const card = document.createElement('div');
+            card.className = 'player-card';
+            card.dataset.id = p.id;
+            card.innerHTML = `
+                <span class="pos">${p.position}</span>
+                <span class="name">${p.name}</span>
+                <span class="ovr">${p.overall}</span>
+            `;
+            if (this.selectedPlayer?.id === p.id) card.classList.add('selected');
+            card.addEventListener('click', () => {
+                container.querySelectorAll('.player-card').forEach(c => c.classList.remove('selected'));
+                card.classList.add('selected');
+                this.selectPlayer(p.id);
+                this.renderPlayerDetail(document.getElementById('draft-player-detail'));
+            });
+            container.appendChild(card);
+        }
+    }
+
+    renderPlayerDetail(container) {
+        const p = this.selectedPlayer;
+        if (!p) {
+            container.innerHTML = '<p>Select a player to see details</p>';
+            return;
+        }
+
+        const stats = Object.entries(p.stats);
+        container.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+                <div>
+                    <strong style="font-size:1.1rem;">${p.name}</strong>
+                    <span style="color:#ffd700; margin-left:8px;">${p.position}</span>
+                </div>
+                <div>
+                    <span style="color:#8892b0; font-size:0.85rem;">${p.heightStr}</span>
+                    <span style="color:#4ade80; font-weight:700; margin-left:12px; font-size:1.2rem;">OVR ${p.overall}</span>
+                </div>
+            </div>
+            <div class="detail-stats">
+                ${stats.map(([key, val]) => `
+                    <div class="stat-bar-container">
+                        <div class="stat-label">${key}</div>
+                        <div class="stat-bar">
+                            <div class="stat-bar-fill" style="width:${val}%; background:${getStatColor(val)};"></div>
+                        </div>
+                    </div>
+                `).join('')}
+            </div>
+        `;
+    }
+
+    renderRoster(container, roster) {
+        container.innerHTML = '';
+        if (!roster) roster = this.getHumanRoster();
+
+        for (const p of roster) {
+            const card = document.createElement('div');
+            card.className = 'roster-card';
+            card.innerHTML = `
+                <span class="pos">${p.position}</span>
+                <span>${p.name}</span>
+                <span style="margin-left:auto; color:#4ade80;">${p.overall}</span>
+            `;
+            container.appendChild(card);
+        }
+
+        if (roster.length === 0) {
+            container.innerHTML = '<p style="color:#556; font-size:0.85rem; padding:8px;">No players yet</p>';
+        }
+    }
+}
+
+// ========== SEASON ==========
+// === SEASON MODE ===
+
+class SeasonMode {
+    constructor() {
+        this.teams = [];
+        this.schedule = [];
+        this.currentGameIndex = 0;
+        this.humanTeamIndex = 0;
+        this.standings = {};
+        this.inPlayoffs = false;
+        this.playoffBracket = null;
+        this.playoffRound = 0;
+        this.seasonYear = 2026;
+        this.strategy = {
+            offense: 'balanced',
+            defense: 'man',
+            pace: 'normal',
+        };
+    }
+
+    initializeWithDraft(draftTeams) {
+        // Use draft results to set up teams
+        this.teams = draftTeams.map((t, i) => ({
+            name: t.name,
+            city: t.city,
+            color1: t.color1,
+            color2: t.color2,
+            roster: t.roster,
+            starters: this._autoSetStarters(t.roster),
+            index: i,
+        }));
+
+        this.humanTeamIndex = 0;
+        this._generateSchedule();
+        this._initStandings();
+    }
+
+    initializeQuick(homeIdx, awayIdx) {
+        // Quick game with auto-generated rosters
+        this.teams = TEAM_DATA.map((t, i) => {
+            const roster = generateTeamRoster(i);
+            return {
+                name: t.name,
+                city: t.city,
+                color1: t.color1,
+                color2: t.color2,
+                roster,
+                starters: this._autoSetStarters(roster),
+                index: i,
+            };
+        });
+        this.schedule = [];
+        this._initStandings();
+        return { home: this.teams[homeIdx], away: this.teams[awayIdx] };
+    }
+
+    _autoSetStarters(roster) {
+        const starters = [];
+        const positions = ['PG', 'SG', 'SF', 'PF', 'C'];
+        const used = new Set();
+
+        for (const pos of positions) {
+            const candidates = roster
+                .filter(p => p.position === pos && !used.has(p.id))
+                .sort((a, b) => b.overall - a.overall);
+            if (candidates.length > 0) {
+                starters.push(candidates[0]);
+                used.add(candidates[0].id);
+            }
+        }
+
+        // Fill any remaining spots
+        while (starters.length < 5) {
+            const remaining = roster.filter(p => !used.has(p.id)).sort((a, b) => b.overall - a.overall);
+            if (remaining.length > 0) {
+                starters.push(remaining[0]);
+                used.add(remaining[0].id);
+            } else break;
+        }
+
+        return starters;
+    }
+
+    _generateSchedule() {
+        this.schedule = [];
+        const n = this.teams.length;
+
+        // Round-robin: each team plays every other team twice (home & away)
+        for (let i = 0; i < n; i++) {
+            for (let j = i + 1; j < n; j++) {
+                this.schedule.push({
+                    home: i,
+                    away: j,
+                    played: false,
+                    homeScore: 0,
+                    awayScore: 0,
+                });
+                this.schedule.push({
+                    home: j,
+                    away: i,
+                    played: false,
+                    homeScore: 0,
+                    awayScore: 0,
+                });
+            }
+        }
+
+        // Shuffle schedule
+        for (let i = this.schedule.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [this.schedule[i], this.schedule[j]] = [this.schedule[j], this.schedule[i]];
+        }
+
+        this.currentGameIndex = 0;
+    }
+
+    _initStandings() {
+        this.standings = {};
+        this.teams.forEach((t, i) => {
+            this.standings[i] = { wins: 0, losses: 0, pointsFor: 0, pointsAgainst: 0 };
+        });
+    }
+
+    getNextGame() {
+        if (this.inPlayoffs) {
+            return this._getNextPlayoffGame();
+        }
+        while (this.currentGameIndex < this.schedule.length) {
+            const game = this.schedule[this.currentGameIndex];
+            if (!game.played) return game;
+            this.currentGameIndex++;
+        }
+        return null; // Season over
+    }
+
+    isHumanGame(game) {
+        return game.home === this.humanTeamIndex || game.away === this.humanTeamIndex;
+    }
+
+    playGame(game, homeScore, awayScore) {
+        game.played = true;
+        game.homeScore = homeScore;
+        game.awayScore = awayScore;
+
+        this.standings[game.home].pointsFor += homeScore;
+        this.standings[game.home].pointsAgainst += awayScore;
+        this.standings[game.away].pointsFor += awayScore;
+        this.standings[game.away].pointsAgainst += homeScore;
+
+        if (homeScore > awayScore) {
+            this.standings[game.home].wins++;
+            this.standings[game.away].losses++;
+        } else {
+            this.standings[game.away].wins++;
+            this.standings[game.home].losses++;
+        }
+
+        this.currentGameIndex++;
+    }
+
+    simulateGame(game) {
+        // Simulate non-human games
+        const homeTeam = this.teams[game.home];
+        const awayTeam = this.teams[game.away];
+
+        const homeOvr = this._teamOverall(homeTeam);
+        const awayOvr = this._teamOverall(awayTeam);
+
+        const homeBase = 85 + (homeOvr - 70) * 0.8;
+        const awayBase = 85 + (awayOvr - 70) * 0.8;
+
+        const homeScore = Math.round(homeBase + (Math.random() - 0.4) * 25);
+        const awayScore = Math.round(awayBase + (Math.random() - 0.4) * 25);
+
+        this.playGame(game, Math.max(homeScore, 60), Math.max(awayScore, 60));
+    }
+
+    _teamOverall(team) {
+        const starters = team.starters || team.roster.slice(0, 5);
+        return starters.reduce((sum, p) => sum + p.overall, 0) / starters.length;
+    }
+
+    advanceToNextHumanGame() {
+        // Simulate all games until next human game or end of season
+        while (this.currentGameIndex < this.schedule.length) {
+            const game = this.schedule[this.currentGameIndex];
+            if (!game.played) {
+                if (this.isHumanGame(game)) return game;
+                this.simulateGame(game);
+            } else {
+                this.currentGameIndex++;
+            }
+        }
+        return null; // Season done
+    }
+
+    isSeasonOver() {
+        return this.schedule.every(g => g.played);
+    }
+
+    getStandings() {
+        const sorted = Object.entries(this.standings)
+            .map(([idx, s]) => ({
+                teamIndex: parseInt(idx),
+                team: this.teams[parseInt(idx)],
+                ...s,
+                pct: s.wins + s.losses > 0 ? (s.wins / (s.wins + s.losses)).toFixed(3) : '.000',
+            }))
+            .sort((a, b) => {
+                if (b.wins !== a.wins) return b.wins - a.wins;
+                return (b.pointsFor - b.pointsAgainst) - (a.pointsFor - a.pointsAgainst);
+            });
+        return sorted;
+    }
+
+    // === PLAYOFFS ===
+    startPlayoffs() {
+        this.inPlayoffs = true;
+        this.playoffRound = 0;
+
+        const standings = this.getStandings();
+        const top4 = standings.slice(0, 4);
+
+        // Bracket: 1v4, 2v3 -> winners play in finals
+        this.playoffBracket = {
+            semis: [
+                { home: top4[0].teamIndex, away: top4[3].teamIndex, played: false, homeScore: 0, awayScore: 0, winner: null },
+                { home: top4[1].teamIndex, away: top4[2].teamIndex, played: false, homeScore: 0, awayScore: 0, winner: null },
+            ],
+            finals: null,
+            champion: null,
+        };
+    }
+
+    _getNextPlayoffGame() {
+        const bracket = this.playoffBracket;
+        if (!bracket) return null;
+
+        // Check semis
+        for (const game of bracket.semis) {
+            if (!game.played) return game;
+        }
+
+        // Semis done -> create finals
+        if (!bracket.finals && bracket.semis.every(g => g.played)) {
+            bracket.finals = {
+                home: bracket.semis[0].winner,
+                away: bracket.semis[1].winner,
+                played: false,
+                homeScore: 0,
+                awayScore: 0,
+                winner: null,
+            };
+        }
+
+        if (bracket.finals && !bracket.finals.played) {
+            return bracket.finals;
+        }
+
+        return null; // Playoffs done
+    }
+
+    playPlayoffGame(game, homeScore, awayScore) {
+        game.played = true;
+        game.homeScore = homeScore;
+        game.awayScore = awayScore;
+        game.winner = homeScore > awayScore ? game.home : game.away;
+
+        if (this.playoffBracket.finals?.played) {
+            this.playoffBracket.champion = this.playoffBracket.finals.winner;
+        }
+    }
+
+    simulatePlayoffGame(game) {
+        const homeTeam = this.teams[game.home];
+        const awayTeam = this.teams[game.away];
+        const homeOvr = this._teamOverall(homeTeam);
+        const awayOvr = this._teamOverall(awayTeam);
+        const homeScore = Math.round(90 + (homeOvr - 70) + (Math.random() - 0.4) * 20);
+        const awayScore = Math.round(90 + (awayOvr - 70) + (Math.random() - 0.4) * 20);
+        this.playPlayoffGame(game, Math.max(homeScore, 70), Math.max(awayScore, 70));
+    }
+
+    isPlayoffsOver() {
+        return this.playoffBracket?.champion != null;
+    }
+
+    getHumanTeam() {
+        return this.teams[this.humanTeamIndex];
+    }
+
+    setStarters(starters) {
+        this.teams[this.humanTeamIndex].starters = starters;
+    }
+
+    getScheduleForDisplay() {
+        return this.schedule.map((g, i) => ({
+            ...g,
+            gameNum: i + 1,
+            homeName: this.teams[g.home].name,
+            awayName: this.teams[g.away].name,
+            isNext: i === this.currentGameIndex && !g.played,
+            isHuman: this.isHumanGame(g),
+        }));
+    }
+}
+
+// ========== UI ==========
+// === UI MANAGER - All screen management and HUD ===
+
+class UIManager {
+    constructor() {
+        this.screens = {
+            loading: document.getElementById('loading-screen'),
+            mainMenu: document.getElementById('main-menu'),
+            howToPlay: document.getElementById('how-to-play-screen'),
+            teamSelect: document.getElementById('team-select-screen'),
+            draft: document.getElementById('draft-screen'),
+            coaching: document.getElementById('coaching-screen'),
+            season: document.getElementById('season-screen'),
+            hud: document.getElementById('game-hud'),
+            overlay: document.getElementById('overlay-screen'),
+            playoff: document.getElementById('playoff-screen'),
+        };
+
+        this.hudElements = {
+            homeName: document.getElementById('hud-home-name'),
+            homeScore: document.getElementById('hud-home-score'),
+            awayName: document.getElementById('hud-away-name'),
+            awayScore: document.getElementById('hud-away-score'),
+            clock: document.getElementById('hud-clock'),
+            quarter: document.getElementById('hud-quarter'),
+            shotClock: document.getElementById('hud-shot-clock'),
+            currentPlayer: document.getElementById('hud-current-player'),
+            currentPos: document.getElementById('hud-current-pos'),
+            shotMeterContainer: document.getElementById('shot-meter-container'),
+            shotMeterFill: document.getElementById('shot-meter-fill'),
+            actionHint: document.getElementById('action-hint'),
+        };
+
+        this._selectedHomeTeam = 0;
+        this._selectedAwayTeam = 1;
+        this._notifTimer = null;
+    }
+
+    // === GAMEPAD NOTIFICATION ===
+    showGamepadNotification(connected, name) {
+        let toast = document.getElementById('gamepad-toast');
+        if (!toast) {
+            toast = document.createElement('div');
+            toast.id = 'gamepad-toast';
+            toast.style.cssText = `
+                position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(80px);
+                background: rgba(20,20,40,0.95); border: 1px solid rgba(255,107,53,0.5);
+                border-radius: 10px; padding: 12px 24px; z-index: 9999;
+                display: flex; align-items: center; gap: 12px;
+                font-size: 0.9rem; color: #fff; pointer-events: none;
+                transition: transform 0.4s cubic-bezier(0.16,1,0.3,1), opacity 0.4s;
+                opacity: 0;
+            `;
+            document.body.appendChild(toast);
+        }
+
+        const icon = connected ? '\uD83C\uDFAE' : '\u274C'; // gamepad / X emoji
+        toast.innerHTML = `<span style="font-size:1.4rem;">${icon}</span>
+            <span><strong>${connected ? name : 'Controller'}</strong> ${connected ? 'connected' : 'disconnected'}</span>`;
+
+        // Slide in
+        requestAnimationFrame(() => {
+            toast.style.transform = 'translateX(-50%) translateY(0)';
+            toast.style.opacity = '1';
+        });
+
+        // Slide out after 3s
+        clearTimeout(this._notifTimer);
+        this._notifTimer = setTimeout(() => {
+            toast.style.transform = 'translateX(-50%) translateY(80px)';
+            toast.style.opacity = '0';
+        }, 3000);
+    }
+
+    hideAll() {
+        Object.values(this.screens).forEach(s => {
+            if (s) s.classList.add('hidden');
+        });
+    }
+
+    show(screenName) {
+        this.hideAll();
+        if (this.screens[screenName]) {
+            this.screens[screenName].classList.remove('hidden');
+        }
+    }
+
+    showLoading() { this.show('loading'); }
+
+    hideLoading() {
+        this.screens.loading?.classList.add('hidden');
+    }
+
+    // === MAIN MENU ===
+    showMainMenu(callbacks) {
+        this.show('mainMenu');
+
+        document.getElementById('btn-new-season').onclick = callbacks.onNewSeason;
+        document.getElementById('btn-quick-game').onclick = callbacks.onQuickGame;
+        document.getElementById('btn-how-to-play').onclick = callbacks.onHowToPlay;
+    }
+
+    // === HOW TO PLAY ===
+    showHowToPlay(onBack) {
+        this.show('howToPlay');
+        document.getElementById('btn-back-howto').onclick = onBack;
+    }
+
+    // === TEAM SELECT ===
+    showTeamSelect(onStart, onBack) {
+        this.show('teamSelect');
+
+        const homeList = document.getElementById('home-team-list');
+        const awayList = document.getElementById('away-team-list');
+
+        this._renderTeamCards(homeList, this._selectedHomeTeam, (idx) => {
+            this._selectedHomeTeam = idx;
+            this._renderTeamCards(homeList, idx);
+        });
+        this._renderTeamCards(awayList, this._selectedAwayTeam, (idx) => {
+            this._selectedAwayTeam = idx;
+            this._renderTeamCards(awayList, idx);
+        });
+
+        document.getElementById('btn-start-quickgame').onclick = () => {
+            onStart(this._selectedHomeTeam, this._selectedAwayTeam);
+        };
+        document.getElementById('btn-back-teamselect').onclick = onBack;
+    }
+
+    _renderTeamCards(container, selectedIdx, onSelect) {
+        container.innerHTML = '';
+        TEAM_DATA.forEach((team, i) => {
+            const card = document.createElement('div');
+            card.className = `team-card ${i === selectedIdx ? 'selected' : ''}`;
+            card.innerHTML = `
+                <div class="team-color-swatch" style="background:${team.color1};"></div>
+                <span class="team-card-name">${team.city} ${team.name}</span>
+            `;
+            card.onclick = () => {
+                if (onSelect) onSelect(i);
+            };
+            container.appendChild(card);
+        });
+    }
+
+    // === DRAFT ===
+    showDraft(draftSystem, onDraft) {
+        this.show('draft');
+
+        const updateDraftUI = () => {
+            document.getElementById('draft-round').textContent = `Round ${draftSystem.currentRound}`;
+            document.getElementById('draft-pick').textContent = `Pick ${draftSystem.currentPick + 1}`;
+            const teamIdx = draftSystem.getCurrentTeamIndex();
+            const team = draftSystem.teams[teamIdx];
+            document.getElementById('draft-team-name').textContent = `${team.city} ${team.name}`;
+
+            draftSystem.renderPlayerPool(document.getElementById('draft-player-pool'));
+            draftSystem.renderRoster(document.getElementById('draft-your-roster'));
+
+            const btn = document.getElementById('btn-draft-player');
+            btn.disabled = !draftSystem.selectedPlayer || !draftSystem.isHumanTurn;
+        };
+
+        document.getElementById('btn-draft-player').onclick = () => {
+            if (draftSystem.isHumanTurn && draftSystem.selectedPlayer) {
+                draftSystem.draftSelectedPlayer();
+                if (draftSystem.isDraftOver) {
+                    onDraft(draftSystem.teams);
+                } else {
+                    updateDraftUI();
+                }
+            }
+        };
+
+        // Enable/disable draft button when player selected
+        const poolContainer = document.getElementById('draft-player-pool');
+        poolContainer.addEventListener('click', () => {
+            setTimeout(() => {
+                const btn = document.getElementById('btn-draft-player');
+                btn.disabled = !draftSystem.selectedPlayer || !draftSystem.isHumanTurn;
+            }, 10);
+        });
+
+        updateDraftUI();
+    }
+
+    // === COACHING ===
+    showCoaching(team, strategy, onStart, onBack) {
+        this.show('coaching');
+
+        const starters = team.starters || team.roster.slice(0, 5);
+        const bench = team.roster.filter(p => !starters.find(s => s.id === p.id));
+        const positions = ['PG', 'SG', 'SF', 'PF', 'C'];
+
+        let activeSlot = null;
+        let currentStarters = [...starters];
+
+        const renderLineup = () => {
+            positions.forEach((pos, i) => {
+                const slotEl = document.getElementById(`slot-${pos.toLowerCase()}`);
+                if (currentStarters[i]) {
+                    slotEl.textContent = `${currentStarters[i].name} (${currentStarters[i].overall})`;
+                } else {
+                    slotEl.textContent = 'Empty';
+                }
+            });
+        };
+
+        const renderBench = () => {
+            const benchEl = document.getElementById('bench-players');
+            const currentBench = team.roster.filter(p => !currentStarters.find(s => s.id === p.id));
+            benchEl.innerHTML = '';
+            currentBench.forEach(p => {
+                const el = document.createElement('div');
+                el.className = 'bench-player';
+                el.innerHTML = `<span style="color:#ffd700;font-weight:700;width:25px;">${p.position}</span><span>${p.name}</span><span style="margin-left:auto;color:#4ade80;">${p.overall}</span>`;
+                el.onclick = () => {
+                    if (activeSlot !== null) {
+                        // Swap with starter
+                        const old = currentStarters[activeSlot];
+                        currentStarters[activeSlot] = p;
+                        renderLineup();
+                        renderBench();
+                        activeSlot = null;
+                        document.querySelectorAll('.lineup-slot').forEach(s => s.classList.remove('active'));
+                    }
+                };
+                benchEl.appendChild(el);
+            });
+        };
+
+        renderLineup();
+        renderBench();
+
+        // Click on lineup slot to swap
+        document.querySelectorAll('.lineup-slot').forEach((slot, i) => {
+            slot.onclick = () => {
+                document.querySelectorAll('.lineup-slot').forEach(s => s.classList.remove('active'));
+                slot.classList.add('active');
+                activeSlot = i;
+            };
+        });
+
+        // Strategy
+        document.getElementById('offense-strategy').value = strategy.offense;
+        document.getElementById('defense-strategy').value = strategy.defense;
+        document.getElementById('pace-strategy').value = strategy.pace;
+
+        document.getElementById('btn-start-game').onclick = () => {
+            strategy.offense = document.getElementById('offense-strategy').value;
+            strategy.defense = document.getElementById('defense-strategy').value;
+            strategy.pace = document.getElementById('pace-strategy').value;
+            team.starters = currentStarters;
+            onStart(currentStarters, strategy);
+        };
+
+        document.getElementById('btn-back-coaching').onclick = onBack;
+    }
+
+    // === SEASON SCREEN ===
+    showSeason(seasonMode, callbacks) {
+        this.show('season');
+        document.getElementById('season-year').textContent = seasonMode.seasonYear;
+
+        // Tabs
+        const tabs = document.querySelectorAll('.tab-btn');
+        const contents = {
+            schedule: document.getElementById('tab-schedule'),
+            standings: document.getElementById('tab-standings'),
+            roster: document.getElementById('tab-roster'),
+        };
+
+        tabs.forEach(tab => {
+            tab.onclick = () => {
+                tabs.forEach(t => t.classList.remove('active'));
+                tab.classList.add('active');
+                Object.values(contents).forEach(c => c.classList.add('hidden'));
+                contents[tab.dataset.tab].classList.remove('hidden');
+            };
+        });
+        // Default to schedule
+        tabs[0].click();
+
+        // Schedule
+        this._renderSchedule(seasonMode);
+
+        // Standings
+        this._renderStandings(seasonMode);
+
+        // Roster
+        this._renderSeasonRoster(seasonMode);
+
+        // Buttons
+        document.getElementById('btn-next-game').onclick = callbacks.onNextGame;
+        document.getElementById('btn-season-coach').onclick = callbacks.onCoaching;
+        document.getElementById('btn-season-menu').onclick = callbacks.onMainMenu;
+    }
+
+    _renderSchedule(seasonMode) {
+        const container = document.getElementById('season-schedule');
+        container.innerHTML = '';
+        const schedule = seasonMode.getScheduleForDisplay();
+        const humanIdx = seasonMode.humanTeamIndex;
+
+        for (const g of schedule) {
+            if (!g.isHuman) continue; // Only show human games
+            const div = document.createElement('div');
+            div.className = `schedule-game ${g.isNext ? 'next' : ''} ${g.played ? 'played' : ''}`;
+
+            const isHome = g.home === humanIdx;
+            const opponentName = isHome ? g.awayName : g.homeName;
+            const location = isHome ? 'HOME' : 'AWAY';
+
+            let resultStr = '';
+            if (g.played) {
+                const ourScore = isHome ? g.homeScore : g.awayScore;
+                const theirScore = isHome ? g.awayScore : g.homeScore;
+                const won = ourScore > theirScore;
+                resultStr = `<span class="result ${won ? '' : 'loss'}">${won ? 'W' : 'L'} ${ourScore}-${theirScore}</span>`;
+            } else if (g.isNext) {
+                resultStr = '<span style="color:#ff6b35;">NEXT</span>';
+            }
+
+            div.innerHTML = `
+                <span class="game-num">#${g.gameNum}</span>
+                <span class="matchup">${location} vs ${opponentName}</span>
+                ${resultStr}
+            `;
+            container.appendChild(div);
+        }
+    }
+
+    _renderStandings(seasonMode) {
+        const container = document.getElementById('season-standings');
+        const standings = seasonMode.getStandings();
+        const humanIdx = seasonMode.humanTeamIndex;
+
+        container.innerHTML = `
+            <table>
+                <tr><th>#</th><th>TEAM</th><th>W</th><th>L</th><th>PCT</th><th>PF</th><th>PA</th></tr>
+                ${standings.map((s, i) => `
+                    <tr class="${s.teamIndex === humanIdx ? 'your-team' : ''}">
+                        <td>${i + 1}</td>
+                        <td>${s.team.city} ${s.team.name}</td>
+                        <td>${s.wins}</td>
+                        <td>${s.losses}</td>
+                        <td>${s.pct}</td>
+                        <td>${s.pointsFor}</td>
+                        <td>${s.pointsAgainst}</td>
+                    </tr>
+                `).join('')}
+            </table>
+        `;
+    }
+
+    _renderSeasonRoster(seasonMode) {
+        const container = document.getElementById('season-roster');
+        const team = seasonMode.getHumanTeam();
+        const starters = team.starters || team.roster.slice(0, 5);
+
+        container.innerHTML = `
+            <div class="roster-player-row header">
+                <span></span><span>NAME</span><span>OVR</span>
+                <span>SPD</span><span>SHT</span><span>3PT</span>
+                <span>DEF</span><span>PAS</span><span>REB</span>
+            </div>
+            ${team.roster.map(p => {
+                const isStarter = starters.find(s => s.id === p.id);
+                return `
+                    <div class="roster-player-row" style="${isStarter ? 'color:#ffd700;' : ''}">
+                        <span>${p.position}</span>
+                        <span>${p.name}${isStarter ? ' *' : ''}</span>
+                        <span style="color:#4ade80;">${p.overall}</span>
+                        <span>${p.stats.speed}</span>
+                        <span>${p.stats.shooting}</span>
+                        <span>${p.stats.three}</span>
+                        <span>${p.stats.defense}</span>
+                        <span>${p.stats.passing}</span>
+                        <span>${p.stats.rebounding}</span>
+                    </div>
+                `;
+            }).join('')}
+        `;
+    }
+
+    // === GAME HUD ===
+    showHUD(homeName, awayName) {
+        this.hideAll();
+        this.screens.hud.classList.remove('hidden');
+        this.hudElements.homeName.textContent = homeName;
+        this.hudElements.awayName.textContent = awayName;
+        this.updateScore(0, 0);
+    }
+
+    updateScore(home, away) {
+        this.hudElements.homeScore.textContent = home;
+        this.hudElements.awayScore.textContent = away;
+    }
+
+    updateClock(time, quarter, shotClock) {
+        this.hudElements.clock.textContent = time;
+        this.hudElements.quarter.textContent = quarter;
+        this.hudElements.shotClock.textContent = shotClock;
+
+        // Flash shot clock when low
+        if (shotClock <= 5) {
+            this.hudElements.shotClock.style.color = '#ff0000';
+            this.hudElements.shotClock.style.fontSize = '1.4rem';
+        } else {
+            this.hudElements.shotClock.style.color = '#ff4444';
+            this.hudElements.shotClock.style.fontSize = '1.2rem';
+        }
+    }
+
+    updatePlayerInfo(name, position) {
+        this.hudElements.currentPlayer.textContent = name;
+        this.hudElements.currentPos.textContent = position;
+    }
+
+    showShotMeter(show, charge) {
+        this.hudElements.shotMeterContainer.classList.toggle('hidden', !show);
+        if (show) {
+            this.hudElements.shotMeterFill.style.width = `${charge * 100}%`;
+        }
+    }
+
+    setActionHint(text) {
+        this.hudElements.actionHint.textContent = text;
+    }
+
+    // === OVERLAY (HALFTIME / GAME OVER) ===
+    showOverlay(title, homeTeam, homeScore, awayTeam, awayScore, message, isWin, buttons) {
+        this.screens.overlay.classList.remove('hidden');
+
+        document.getElementById('overlay-title').textContent = title;
+        document.getElementById('overlay-scores').innerHTML = `
+            <div class="score-team">
+                <span class="name">${homeTeam}</span>
+                ${homeScore}
+            </div>
+            <span class="score-vs">-</span>
+            <div class="score-team">
+                <span class="name">${awayTeam}</span>
+                ${awayScore}
+            </div>
+        `;
+        const msgEl = document.getElementById('overlay-message');
+        msgEl.textContent = message;
+        msgEl.className = `overlay-message ${isWin ? '' : 'loss'}`;
+
+        const actionsEl = document.getElementById('overlay-actions');
+        actionsEl.innerHTML = '';
+        buttons.forEach(({ text, primary, onClick }) => {
+            const btn = document.createElement('button');
+            btn.className = `menu-btn ${primary ? 'primary' : ''}`;
+            btn.textContent = text;
+            btn.onclick = onClick;
+            actionsEl.appendChild(btn);
+        });
+    }
+
+    hideOverlay() {
+        this.screens.overlay.classList.add('hidden');
+    }
+
+    // === PLAYOFFS ===
+    showPlayoffs(seasonMode, callbacks) {
+        this.show('playoff');
+        const bracket = seasonMode.playoffBracket;
+        if (!bracket) return;
+
+        const container = document.getElementById('playoff-bracket');
+        const humanIdx = seasonMode.humanTeamIndex;
+        container.innerHTML = '';
+
+        // Semis
+        const semisDiv = document.createElement('div');
+        semisDiv.className = 'bracket-round';
+        semisDiv.innerHTML = '<h4>SEMIFINALS</h4>';
+        for (const game of bracket.semis) {
+            semisDiv.appendChild(this._renderBracketMatchup(game, seasonMode, humanIdx));
+        }
+        container.appendChild(semisDiv);
+
+        // Finals
+        if (bracket.finals) {
+            const finalsDiv = document.createElement('div');
+            finalsDiv.className = 'bracket-round';
+            finalsDiv.innerHTML = '<h4>FINALS</h4>';
+            finalsDiv.appendChild(this._renderBracketMatchup(bracket.finals, seasonMode, humanIdx));
+            container.appendChild(finalsDiv);
+
+            if (bracket.champion != null) {
+                const champDiv = document.createElement('div');
+                champDiv.className = 'bracket-round';
+                champDiv.innerHTML = `<h4>CHAMPION</h4>
+                    <div class="bracket-matchup" style="border-color:#ffd700;">
+                        <div class="bracket-team winner ${bracket.champion === humanIdx ? 'your-team' : ''}">
+                            ${seasonMode.teams[bracket.champion].city} ${seasonMode.teams[bracket.champion].name}
+                        </div>
+                    </div>`;
+                container.appendChild(champDiv);
+            }
+        }
+
+        const nextGame = seasonMode._getNextPlayoffGame();
+        const btnNext = document.getElementById('btn-playoff-next');
+        if (nextGame && !seasonMode.isPlayoffsOver()) {
+            btnNext.classList.remove('hidden');
+            btnNext.onclick = callbacks.onNextGame;
+        } else {
+            btnNext.classList.add('hidden');
+        }
+        document.getElementById('btn-playoff-menu').onclick = callbacks.onMainMenu;
+    }
+
+    _renderBracketMatchup(game, seasonMode, humanIdx) {
+        const div = document.createElement('div');
+        div.className = 'bracket-matchup';
+        const homeTeam = seasonMode.teams[game.home];
+        const awayTeam = seasonMode.teams[game.away];
+
+        div.innerHTML = `
+            <div class="bracket-team ${game.winner === game.home ? 'winner' : ''} ${game.home === humanIdx ? 'your-team' : ''}">
+                <span>${homeTeam.city} ${homeTeam.name}</span>
+                <span>${game.played ? game.homeScore : ''}</span>
+            </div>
+            <div class="bracket-divider"></div>
+            <div class="bracket-team ${game.winner === game.away ? 'winner' : ''} ${game.away === humanIdx ? 'your-team' : ''}">
+                <span>${awayTeam.city} ${awayTeam.name}</span>
+                <span>${game.played ? game.awayScore : ''}</span>
+            </div>
+        `;
+        return div;
+    }
+}
+
+// ========== MAIN ==========
+// === MAIN ENTRY POINT - Cowgill Basketball ===
+
+class App {
+    constructor() {
+        this.canvas = document.getElementById('game-canvas');
+        this.engine = new GameEngine(this.canvas);
+        this.ui = new UIManager();
+        this.draft = new DraftSystem();
+        this.season = new SeasonMode();
+        this.mode = 'menu'; // 'menu', 'game', 'season'
+
+        this._lastTime = 0;
+        this._animFrame = null;
+
+        this._init();
+    }
+
+    _init() {
+        // Gamepad connection notification
+        this.engine.controls.onGamepadChange = (connected, name) => {
+            this.ui.showGamepadNotification(connected, name);
+        };
+
+        // Start the render loop
+        this._loop(0);
+
+        // Hide loading, show menu after a brief delay
+        setTimeout(() => {
+            this.ui.hideLoading();
+            this._showMainMenu();
+        }, 1500);
+    }
+
+    _loop(time) {
+        this._animFrame = requestAnimationFrame((t) => this._loop(t));
+
+        const dt = Math.min((time - this._lastTime) / 1000, 0.1);
+        this._lastTime = time;
+
+        if (this.mode === 'game') {
+            this.engine.update(dt);
+
+            // Update HUD
+            const activePlayer = this.engine.getActivePlayer();
+            if (activePlayer) {
+                this.ui.updatePlayerInfo(activePlayer.name, activePlayer.position);
+            }
+
+            // Shot meter
+            if (this.engine.isShooting) {
+                this.ui.showShotMeter(true, this.engine.shotCharge);
+            } else {
+                this.ui.showShotMeter(false, 0);
+            }
+
+            // Action hints – adapt to input method
+            if (activePlayer) {
+                const ctrl = this.engine.controls;
+                const gp = ctrl.gamepadConnected;
+                const mobile = ctrl.isMobile;
+                if (activePlayer.hasBall) {
+                    this.ui.setActionHint(
+                        mobile  ? 'SHOOT / PASS' :
+                        gp      ? 'A: Shoot | B: Pass | X: Switch | Y: Steal' :
+                                  'SPACE: Shoot | E: Pass | Q: Switch'
+                    );
+                } else {
+                    this.ui.setActionHint(
+                        mobile  ? 'SWITCH / STEAL' :
+                        gp      ? 'A: Block | Y: Steal | X: Switch | RT: Sprint' :
+                                  'SPACE: Block | F: Steal | Q: Switch'
+                    );
+                }
+            }
+        } else {
+            // Poll controls even in menus so gamepad can navigate
+            this.engine.controls.update();
+            this._handleMenuGamepad();
+
+            // Render idle background
+            this.engine.renderIdle();
+        }
+    }
+
+    /**
+     * Let the gamepad navigate menus: confirm (A), cancel (B), and
+     * d-pad / stick to move focus between buttons.
+     */
+    _handleMenuGamepad() {
+        const ctrl = this.engine.controls;
+        if (!ctrl.gamepadConnected) return;
+
+        // Confirm = click the focused / primary button
+        if (ctrl.actions.confirm) {
+            const focused = document.activeElement;
+            if (focused && (focused.tagName === 'BUTTON' || focused.tagName === 'SELECT')) {
+                focused.click();
+                return;
+            }
+            // Fallback: click the visible primary button
+            const primary = document.querySelector('.screen:not(.hidden) .menu-btn.primary:not([disabled])');
+            if (primary) { primary.click(); return; }
+            const first = document.querySelector('.screen:not(.hidden) .menu-btn:not([disabled])');
+            if (first) { first.click(); return; }
+        }
+
+        // Cancel = click visible Back button
+        if (ctrl.actions.cancel) {
+            const back = document.querySelector('.screen:not(.hidden) [id*="back"]');
+            if (back) { back.click(); return; }
+        }
+
+        // D-pad / stick navigation among buttons within current screen
+        if (ctrl.actions.menuDown || ctrl.actions.menuUp) {
+            const screen = document.querySelector('.screen:not(.hidden)');
+            if (!screen) return;
+            const btns = [...screen.querySelectorAll('button:not([disabled]), .team-card, .player-card, select')];
+            if (btns.length === 0) return;
+
+            const active = document.activeElement;
+            let idx = btns.indexOf(active);
+            if (idx < 0) idx = 0;
+            else idx += ctrl.actions.menuDown ? 1 : -1;
+            idx = ((idx % btns.length) + btns.length) % btns.length;
+            btns[idx].focus();
+        }
+    }
+
+    _showMainMenu() {
+        this.mode = 'menu';
+        this.engine.stop();
+        this.ui.showMainMenu({
+            onNewSeason: () => this._startNewSeason(),
+            onQuickGame: () => this._showTeamSelect(),
+            onHowToPlay: () => this._showHowToPlay(),
+        });
+    }
+
+    _showHowToPlay() {
+        this.ui.showHowToPlay(() => this._showMainMenu());
+    }
+
+    // === QUICK GAME ===
+    _showTeamSelect() {
+        this.ui.showTeamSelect(
+            (homeIdx, awayIdx) => {
+                const { home, away } = this.season.initializeQuick(homeIdx, awayIdx);
+                this._startGame(home, away, { offense: 'balanced', defense: 'man', pace: 'normal' });
+            },
+            () => this._showMainMenu()
+        );
+    }
+
+    // === NEW SEASON ===
+    _startNewSeason() {
+        this.draft = new DraftSystem();
+        this.draft.initialize(8);
+
+        this.ui.showDraft(this.draft, (teams) => {
+            // Draft complete
+            this.season = new SeasonMode();
+            this.season.initializeWithDraft(teams);
+            this._showSeasonScreen();
+        });
+    }
+
+    _showSeasonScreen() {
+        if (this.season.isSeasonOver() && !this.season.inPlayoffs) {
+            this.season.startPlayoffs();
+            this._showPlayoffScreen();
+            return;
+        }
+
+        if (this.season.inPlayoffs) {
+            this._showPlayoffScreen();
+            return;
+        }
+
+        this.mode = 'menu';
+        this.engine.stop();
+
+        this.ui.showSeason(this.season, {
+            onNextGame: () => this._playNextSeasonGame(),
+            onCoaching: () => this._showCoaching(),
+            onMainMenu: () => this._showMainMenu(),
+        });
+    }
+
+    _showCoaching() {
+        const team = this.season.getHumanTeam();
+        this.ui.showCoaching(
+            team,
+            this.season.strategy,
+            (starters, strategy) => {
+                this.season.setStarters(starters);
+                this.season.strategy = strategy;
+                this._showSeasonScreen();
+            },
+            () => this._showSeasonScreen()
+        );
+    }
+
+    _playNextSeasonGame() {
+        const game = this.season.advanceToNextHumanGame();
+
+        if (!game) {
+            if (!this.season.inPlayoffs) {
+                this.season.startPlayoffs();
+                this._showPlayoffScreen();
+            } else {
+                this._showPlayoffScreen();
+            }
+            return;
+        }
+
+        const homeTeam = this.season.teams[game.home];
+        const awayTeam = this.season.teams[game.away];
+
+        this._startGame(homeTeam, awayTeam, this.season.strategy, (homeScore, awayScore) => {
+            this.season.playGame(game, homeScore, awayScore);
+            this._showSeasonScreen();
+        });
+    }
+
+    // === PLAYOFFS ===
+    _showPlayoffScreen() {
+        this.mode = 'menu';
+        this.engine.stop();
+
+        this.ui.showPlayoffs(this.season, {
+            onNextGame: () => this._playNextPlayoffGame(),
+            onMainMenu: () => this._showMainMenu(),
+        });
+    }
+
+    _playNextPlayoffGame() {
+        const game = this.season._getNextPlayoffGame();
+        if (!game) {
+            this._showPlayoffScreen();
+            return;
+        }
+
+        if (!this.season.isHumanGame(game)) {
+            this.season.simulatePlayoffGame(game);
+            this._showPlayoffScreen();
+            return;
+        }
+
+        const homeTeam = this.season.teams[game.home];
+        const awayTeam = this.season.teams[game.away];
+
+        this._startGame(homeTeam, awayTeam, this.season.strategy, (homeScore, awayScore) => {
+            this.season.playPlayoffGame(game, homeScore, awayScore);
+            this._showPlayoffScreen();
+        });
+    }
+
+    // === GAME ===
+    _startGame(homeTeam, awayTeam, strategy, onComplete) {
+        this.mode = 'game';
+        this.engine.startGame(homeTeam, awayTeam, strategy);
+
+        // HUD
+        this.ui.showHUD(homeTeam.name, awayTeam.name);
+        this.engine.controls.showTouchControls(this.engine.controls.isMobile);
+
+        // Callbacks
+        this.engine.onScoreCallback = (home, away, team, points) => {
+            this.ui.updateScore(home, away);
+
+            // Flash score
+            const el = team === 'home' ? document.getElementById('hud-home-score') : document.getElementById('hud-away-score');
+            el.style.transform = 'scale(1.5)';
+            el.style.color = points === 3 ? '#ffd700' : '#4ade80';
+            setTimeout(() => {
+                el.style.transform = 'scale(1)';
+                el.style.color = '#fff';
+            }, 800);
+        };
+
+        this.engine.onClockCallback = (time, quarter, shotClock) => {
+            this.ui.updateClock(time, quarter, shotClock);
+        };
+
+        this.engine.onQuarterEndCallback = (quarter, isOvertime) => {
+            const gs = this.engine.gameState;
+            this.ui.showOverlay(
+                isOvertime ? 'OVERTIME' : quarter === 3 ? 'HALFTIME' : `END OF Q${quarter - 1}`,
+                homeTeam.name, gs.homeScore,
+                awayTeam.name, gs.awayScore,
+                isOvertime ? 'Tied game! Going to overtime!' : `Quarter ${quarter} starting...`,
+                true,
+                [{ text: 'CONTINUE', primary: true, onClick: () => {
+                    this.ui.hideOverlay();
+                    this.ui.screens.hud.classList.remove('hidden');
+                    this.engine.resume();
+                }}]
+            );
+            this.engine.pause();
+        };
+
+        this.engine.onGameOverCallback = (homeScore, awayScore) => {
+            const isWin = homeScore > awayScore;
+            this.ui.showOverlay(
+                'GAME OVER',
+                homeTeam.name, homeScore,
+                awayTeam.name, awayScore,
+                isWin ? 'VICTORY!' : 'DEFEAT',
+                isWin,
+                [
+                    {
+                        text: onComplete ? 'CONTINUE' : 'MAIN MENU',
+                        primary: true,
+                        onClick: () => {
+                            this.ui.hideOverlay();
+                            this.engine.stop();
+                            this.mode = 'menu';
+                            if (onComplete) {
+                                onComplete(homeScore, awayScore);
+                            } else {
+                                this._showMainMenu();
+                            }
+                        }
+                    }
+                ]
+            );
+        };
+    }
+}
+
+// Boot
+window.addEventListener('DOMContentLoaded', () => {
+    new App();
+});
+
+    })();
+    </script>
 </body>
 </html>
