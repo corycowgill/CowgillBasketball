@@ -42,14 +42,14 @@ export const LAST_NAMES = [
 ];
 
 export const TEAM_DATA = [
-    { name: 'BLAZERS', city: 'Portland', color1: '#e03a3e', color2: '#000000' },
-    { name: 'THUNDER', city: 'Oklahoma', color1: '#007ac1', color2: '#ef6c00' },
-    { name: 'WOLVES', city: 'Minnesota', color1: '#0c2340', color2: '#78be20' },
-    { name: 'HAWKS', city: 'Atlanta', color1: '#e03a3e', color2: '#c1d32f' },
-    { name: 'HORNETS', city: 'Charlotte', color1: '#1d1160', color2: '#00788c' },
-    { name: 'KINGS', city: 'Sacramento', color1: '#5a2d81', color2: '#63727a' },
-    { name: 'ROCKETS', city: 'Houston', color1: '#ce1141', color2: '#c4ced4' },
-    { name: 'KNIGHTS', city: 'Las Vegas', color1: '#b4975a', color2: '#333f48' },
+    { name: 'WINDRUNNERS', city: 'Chicago', color1: '#c41e3a', color2: '#1c1c1c' },
+    { name: 'IRONCLADS', city: 'New Bristol', color1: '#0066aa', color2: '#ee7722' },
+    { name: 'TIMBERJACKS', city: 'Northvale', color1: '#0b3d2e', color2: '#88cc33' },
+    { name: 'FIREHAWKS', city: 'Red Canyon', color1: '#dd3311', color2: '#ccbb22' },
+    { name: 'STINGRAYS', city: 'Gulf City', color1: '#1b1060', color2: '#009988' },
+    { name: 'MONARCHS', city: 'Crestwood', color1: '#6a2d91', color2: '#bba855' },
+    { name: 'COMETS', city: 'Nova Springs', color1: '#cc1144', color2: '#dddde0' },
+    { name: 'SENTINELS', city: 'Ashport', color1: '#b09050', color2: '#2e3840' },
 ];
 
 export function rand(min, max) {
