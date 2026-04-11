@@ -163,14 +163,16 @@ export function updateBallPhysics(ball, dt, hoops) {
     if (hoops) {
         for (const hoop of hoops) {
             const rimCenter = hoop.userData.rimCenter;
-            const bbX = rimCenter.x - Math.sign(rimCenter.x) * 0.5;
+            // Backboard is 1 ft behind the rim (toward baseline)
+            const bbX = rimCenter.x + Math.sign(rimCenter.x) * 1.0;
 
-            // Backboard check (wider and more forgiving)
+            // Backboard check — ball must be within the board's width and height
             if (Math.abs(ball.position.z) < 3.5 && ball.position.y > 9 && ball.position.y < 13.5) {
                 const dx = ball.position.x - bbX;
-                if (Math.abs(dx) < data.radius + 0.12 && Math.sign(dx) !== Math.sign(rimCenter.x)) {
+                // Ball hit the front face of the backboard (coming from center court side)
+                if (Math.abs(dx) < data.radius + 0.12 && Math.sign(dx) !== Math.sign(bbX)) {
                     data.velocity.x *= -0.55;
-                    ball.position.x = bbX + Math.sign(dx) * (data.radius + 0.15);
+                    ball.position.x = bbX - Math.sign(bbX) * (data.radius + 0.15);
                     data.velocity.y *= 0.8;
                 }
             }
