@@ -6,11 +6,13 @@ import * as THREE from 'three';
 export class EffectsManager {
     constructor(scene) {
         this.scene = scene;
-        this.particles = [];   // active particle groups
+        this.particles = [];
         this.flashOverlay = null;
+        this.ballTrail = null;   // trail object that follows the ball
+        this.trailPoints = [];
     }
 
-    update(dt) {
+    update(dt, ballPos) {
         // Update all active particle systems
         for (let i = this.particles.length - 1; i >= 0; i--) {
             const ps = this.particles[i];
@@ -23,10 +25,43 @@ export class EffectsManager {
             const t = ps.age / ps.lifetime;
             for (const p of ps.items) {
                 p.mesh.position.add(p.vel.clone().multiplyScalar(dt));
-                p.vel.y -= 15 * dt; // gravity
+                p.vel.y -= 15 * dt;
                 p.mesh.material.opacity = 1 - t;
                 p.mesh.scale.multiplyScalar(0.98);
             }
+        }
+
+        // Update ball trail
+        if (this.trailActive && ballPos) {
+            this.trailPoints.push(ballPos.clone());
+            if (this.trailPoints.length > 20) this.trailPoints.shift();
+            this._rebuildTrail();
+        }
+    }
+
+    startBallTrail() {
+        this.trailActive = true;
+        this.trailPoints = [];
+        if (!this.ballTrail) {
+            const geo = new THREE.BufferGeometry();
+            geo.setFromPoints([]);
+            const mat = new THREE.LineBasicMaterial({ color: 0xffaa33, transparent: true, opacity: 0.6, linewidth: 3 });
+            this.ballTrail = new THREE.Line(geo, mat);
+            this.scene.add(this.ballTrail);
+        }
+    }
+
+    stopBallTrail() {
+        this.trailActive = false;
+        if (this.ballTrail) {
+            this.ballTrail.geometry.setFromPoints([]);
+        }
+    }
+
+    _rebuildTrail() {
+        if (this.ballTrail && this.trailPoints.length >= 2) {
+            this.ballTrail.geometry.setFromPoints(this.trailPoints);
+            this.ballTrail.geometry.attributes.position.needsUpdate = true;
         }
     }
 
@@ -132,5 +167,11 @@ export class EffectsManager {
             this.scene.remove(ps.group);
         }
         this.particles = [];
+        if (this.ballTrail) {
+            this.scene.remove(this.ballTrail);
+            this.ballTrail = null;
+        }
+        this.trailPoints = [];
+        this.trailActive = false;
     }
 }

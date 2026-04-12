@@ -60,12 +60,35 @@ class App {
         this._lastTime = time;
 
         if (this.mode === 'game') {
+            // Handle pause toggle (ESC or Start button)
+            if (!this._pauseLatched && this.engine.controls.actions.pause) {
+                this._pauseLatched = true;
+                if (!this.engine.isPaused) this._showPauseMenu();
+            }
+            if (!this.engine.controls.actions.pause) this._pauseLatched = false;
+
             this.engine.update(dt);
 
-            // Update effects
-            if (this.effects) this.effects.update(dt);
+            // Update effects (including ball trail)
+            if (this.effects) {
+                this.effects.update(dt, this.engine.ball?.position);
 
-            // Sneaker squeaks when players move fast
+                // Start/stop ball trail based on shot state
+                if (this.engine.ball?.userData.isShot) {
+                    if (!this.effects.trailActive) this.effects.startBallTrail();
+                } else if (this.effects.trailActive) {
+                    this.effects.stopBallTrail();
+                }
+            }
+
+            // Auto-switch to nearest defender when opponent has the ball
+            this._autoSwitchTimer = (this._autoSwitchTimer || 0) - dt;
+            if (this._autoSwitchTimer <= 0) {
+                this._autoSwitchTimer = 0.5;
+                this._autoSwitchDefense();
+            }
+
+            // Sneaker squeaks
             this._squeakTimer -= dt;
             if (this._squeakTimer <= 0) {
                 this._squeakTimer = 0.3;
@@ -123,6 +146,58 @@ class App {
 
             // Render idle background
             this.engine.renderIdle();
+        }
+    }
+
+    // ── Pause menu ──
+    _showPauseMenu() {
+        this.engine.pause();
+        this.ui.showPauseMenu({
+            onResume: () => {
+                this.ui.hidePauseMenu();
+                this.engine.resume();
+            },
+            onQuit: () => {
+                this.ui.hidePauseMenu();
+                this.engine.stop();
+                this.mode = 'menu';
+                this.audio.stopAmbience();
+                this._showMainMenu();
+            },
+        });
+    }
+
+    /**
+     * Auto-switch to the home player nearest the ball when opponent has possession.
+     * Only switches if currently controlled player is far from action.
+     */
+    _autoSwitchDefense() {
+        const gs = this.engine.gameState;
+        if (!gs || gs.possession === 'home' || gs.justScored || gs.inbound) return;
+
+        const ball = this.engine.ball?.position;
+        if (!ball) return;
+
+        const active = this.engine.getActivePlayer();
+        if (!active) return;
+
+        // Only auto-switch if current player is > 8 units from ball
+        const activeDist = Math.sqrt((active.x - ball.x) ** 2 + (active.z - ball.z) ** 2);
+        if (activeDist < 8) return;
+
+        // Find nearest home player to the ball
+        const home = this.engine.players.filter(p => p.team === 'home');
+        let nearest = home[0], nearestDist = 999;
+        for (const p of home) {
+            const d = Math.sqrt((p.x - ball.x) ** 2 + (p.z - ball.z) ** 2);
+            if (d < nearestDist) { nearestDist = d; nearest = p; }
+        }
+
+        if (nearest && nearest.id !== active.id) {
+            active.isControlled = false;
+            active.isHuman = false;
+            nearest.isControlled = true;
+            nearest.isHuman = true;
         }
     }
 
@@ -399,23 +474,21 @@ class App {
             this.audio.buzzer();
             this.audio.stopAmbience();
             if (isWin) this.audio.crowdCheer(4);
-            this.ui.showOverlay(
-                'GAME OVER',
+
+            const boxScore = this.engine.getBoxScore();
+            const mvp = this.engine.getMVP();
+
+            this.ui.showBoxScore(
+                isWin ? 'VICTORY!' : 'GAME OVER',
                 homeTeam.name, homeScore,
                 awayTeam.name, awayScore,
-                isWin ? 'VICTORY!' : 'DEFEAT',
-                isWin,
-                [{
-                    text: onComplete ? 'CONTINUE' : 'MAIN MENU',
-                    primary: true,
-                    onClick: () => {
-                        this.ui.hideOverlay();
-                        this.engine.stop();
-                        this.mode = 'menu';
-                        if (onComplete) onComplete(homeScore, awayScore);
-                        else this._showMainMenu();
-                    }
-                }]
+                boxScore, mvp, isWin,
+                () => {
+                    this.engine.stop();
+                    this.mode = 'menu';
+                    if (onComplete) onComplete(homeScore, awayScore);
+                    else this._showMainMenu();
+                }
             );
         };
     }

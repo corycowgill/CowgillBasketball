@@ -183,7 +183,7 @@ export class GameEngine {
                 x: 0, z: 0,
                 moveX: 0, moveZ: 0,
                 hasBall: false,
-                isHuman: i === 0, // Control PG by default
+                isHuman: i === 0,
                 isControlled: i === 0,
                 aiAction: 'idle',
                 aiPassTarget: null,
@@ -191,6 +191,19 @@ export class GameEngine {
                 wantsPass: false,
                 wantsSteal: false,
                 facing: 1,
+                // Game stats tracking
+                gameStats: {
+                    points: 0,
+                    fgMade: 0, fgAttempted: 0,
+                    threePtMade: 0, threePtAttempted: 0,
+                    rebounds: 0,
+                    assists: 0,
+                    steals: 0,
+                    blocks: 0,
+                    turnovers: 0,
+                },
+                lastPassBy: null, // for assist tracking
+                stamina: CONFIG.STAMINA_MAX,
             });
         }
 
@@ -219,6 +232,18 @@ export class GameEngine {
                 wantsPass: false,
                 wantsSteal: false,
                 facing: -1,
+                gameStats: {
+                    points: 0,
+                    fgMade: 0, fgAttempted: 0,
+                    threePtMade: 0, threePtAttempted: 0,
+                    rebounds: 0,
+                    assists: 0,
+                    steals: 0,
+                    blocks: 0,
+                    turnovers: 0,
+                },
+                lastPassBy: null,
+                stamina: CONFIG.STAMINA_MAX,
             });
         }
 
@@ -738,9 +763,15 @@ export class GameEngine {
         player.hasBall = false;
         this.ball.position.set(player.x, releaseH, player.z);
         this.ball.userData.lastTouchedBy = player.team;
+        this.ball.userData._wasShot = true;
 
         this._lastShotDist = dist;
         this._lastShooterTeam = player.team;
+        this._lastShooter = player;
+
+        // Track shot attempt
+        player.gameStats.fgAttempted++;
+        if (isThree) player.gameStats.threePtAttempted++;
 
         const jumpPower = isDunk ? CONFIG.DUNK_JUMP : isLayup ? CONFIG.LAYUP_JUMP
             : (CONFIG.JUMPSHOT_JUMP_BASE + charge * CONFIG.JUMPSHOT_JUMP_PER_CHARGE);
@@ -801,11 +832,13 @@ export class GameEngine {
                 if (Math.random() < interceptChance) {
                     intercepted = true;
                     fromPlayer.hasBall = false;
+                    fromPlayer.gameStats.turnovers++;
+                    def.gameStats.steals++;
                     this._giveBall(def);
                     const gs = this.gameState;
                     gs.possession = def.team;
                     gs.attackDir = def.team === 'home' ? 1 : -1;
-                    gs.shotClock = 24;
+                    gs.shotClock = CONFIG.SHOT_CLOCK;
                     gs.ballCrossedHalf = false;
                     break;
                 }
@@ -818,8 +851,9 @@ export class GameEngine {
             this.ball.userData.holder = null;
             this.ball.userData.isFree = true;
             this.ball.userData.isShot = false;
+            this.ball.userData._passer = fromPlayer; // for assist tracking
+            this.ball.userData._wasShot = false;
 
-            // Add slight inaccuracy based on passing stat (lower stat = more off-target)
             const passError = (1 - fromPlayer.stats.passing / 100) * CONFIG.PASS_ERROR_FACTOR;
 
             this.ball.position.set(fromPlayer.x, 4, fromPlayer.z);
@@ -847,6 +881,8 @@ export class GameEngine {
                     gs.shotClock = CONFIG.SHOT_CLOCK;
                     gs.ballCrossedHalf = false;
                     gs.fastBreakTimer = CONFIG.FAST_BREAK_DURATION;
+                    defender.gameStats.steals++;
+                    opp.gameStats.turnovers++;
                     this.events.emit(EVENTS.STEAL, { defender, from: opp });
                 } else if (Math.random() < CONFIG.STEAL_FOUL_CHANCE) {
                     // Failed steal attempt = reaching foul
@@ -872,6 +908,7 @@ export class GameEngine {
                 this.ball.userData.isShot = false;
                 this.ball.userData.isFree = true;
                 this.controls.vibrateBlock();
+                blocker.gameStats.blocks++;
                 this.events.emit(EVENTS.BLOCK, { blocker });
             }
         }
@@ -936,17 +973,32 @@ export class GameEngine {
             const p = candidates[0].player;
             const gs = this.gameState;
             const prevTeam = gs.possession;
+            const wasShot = this.ball.userData._wasShot;
+            const passer = this.ball.userData._passer;
+
+            // Credit assist candidate if this was a pass (not a shot rebound)
+            if (passer && !wasShot && passer.team === p.team && passer.id !== p.id) {
+                p.lastPassBy = passer;
+                // Expire after 4 seconds
+                setTimeout(() => { if (p.lastPassBy === passer) p.lastPassBy = null; }, 4000);
+            }
+            this.ball.userData._passer = null;
+
             this._giveBall(p);
 
             if (p.team !== prevTeam) {
-                // Defensive rebound / turnover: full 24-second shot clock
                 gs.possession = p.team;
                 gs.attackDir = p.team === 'home' ? 1 : -1;
                 gs.shotClock = CONFIG.SHOT_CLOCK;
                 gs.ballCrossedHalf = false;
+                // Defensive rebound
+                if (wasShot) p.gameStats.rebounds++;
             } else {
                 gs.shotClock = Math.max(gs.shotClock, CONFIG.SHOT_CLOCK_OFFENSIVE_REB);
+                // Offensive rebound
+                if (wasShot) p.gameStats.rebounds++;
             }
+            this.ball.userData._wasShot = false;
         }
     }
 
@@ -1140,6 +1192,20 @@ export class GameEngine {
         gs.ballCrossedHalf = false;
         this.controls.vibrateScore();
 
+        // Credit shot stats to the shooter
+        if (this._lastShooter && side === expectedSide) {
+            this._lastShooter.gameStats.points += points;
+            this._lastShooter.gameStats.fgMade++;
+            if (points === 3) this._lastShooter.gameStats.threePtMade++;
+
+            // Credit assist to the last passer (if within 3 seconds)
+            const passer = this._lastShooter.lastPassBy;
+            if (passer && passer.team === this._lastShooter.team && passer.id !== this._lastShooter.id) {
+                passer.gameStats.assists++;
+            }
+            this._lastShooter.lastPassBy = null;
+        }
+
         const scoreData = { homeScore: gs.homeScore, awayScore: gs.awayScore, team: scoringTeam, points };
         this.events.emit(EVENTS.SCORE, scoreData);
         if (this.onScoreCallback) {
@@ -1274,6 +1340,33 @@ export class GameEngine {
     getScores() {
         if (!this.gameState) return { home: 0, away: 0 };
         return { home: this.gameState.homeScore, away: this.gameState.awayScore };
+    }
+
+    /** Get per-player box score for both teams. */
+    getBoxScore() {
+        return this.players.map(p => ({
+            id: p.id,
+            name: p.name,
+            position: p.position,
+            team: p.team,
+            ...p.gameStats,
+        }));
+    }
+
+    /** Find the game's MVP: the player with highest "game score" stat. */
+    getMVP() {
+        let best = null;
+        let bestScore = -1;
+        for (const p of this.players) {
+            const s = p.gameStats;
+            // Basic Game Score formula (simplified)
+            const score = s.points + s.rebounds * 1.2 + s.assists * 1.5 + s.steals * 2 + s.blocks * 2 - s.turnovers;
+            if (score > bestScore) {
+                bestScore = score;
+                best = p;
+            }
+        }
+        return best;
     }
 
     renderIdle() {

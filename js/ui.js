@@ -581,4 +581,104 @@ export class UIManager {
         `;
         return div;
     }
+
+    // === PAUSE MENU ===
+    showPauseMenu(callbacks) {
+        let el = document.getElementById('pause-menu');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'pause-menu';
+            el.className = 'screen';
+            el.style.zIndex = '120';
+            el.innerHTML = `
+                <div class="modal-container" style="max-width:400px;text-align:center;">
+                    <h2 style="font-size:2rem;color:#ff6b35;letter-spacing:4px;margin-bottom:20px;">PAUSED</h2>
+                    <div class="menu-buttons">
+                        <button class="menu-btn primary" id="btn-pause-resume">RESUME</button>
+                        <button class="menu-btn" id="btn-pause-quit">QUIT TO MENU</button>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(el);
+        }
+        el.classList.remove('hidden');
+        document.getElementById('btn-pause-resume').onclick = callbacks.onResume;
+        document.getElementById('btn-pause-quit').onclick = callbacks.onQuit;
+    }
+
+    hidePauseMenu() {
+        const el = document.getElementById('pause-menu');
+        if (el) el.classList.add('hidden');
+    }
+
+    // === BOX SCORE ===
+    showBoxScore(title, homeTeam, homeScore, awayTeam, awayScore, boxScore, mvp, isWin, onContinue) {
+        let el = document.getElementById('box-score-screen');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'box-score-screen';
+            el.className = 'screen';
+            el.style.zIndex = '110';
+            document.body.appendChild(el);
+        }
+        el.classList.remove('hidden');
+
+        const homePlayers = boxScore.filter(p => p.team === 'home');
+        const awayPlayers = boxScore.filter(p => p.team === 'away');
+
+        const renderTeamBox = (teamName, players) => `
+            <div style="flex:1;min-width:280px;">
+                <h3 style="color:#ff6b35;font-size:0.85rem;letter-spacing:2px;margin-bottom:8px;">${teamName}</h3>
+                <table style="width:100%;border-collapse:collapse;font-size:0.78rem;">
+                    <tr style="color:#8892b0;">
+                        <th style="text-align:left;padding:4px;">PLAYER</th>
+                        <th style="padding:4px;">PTS</th>
+                        <th style="padding:4px;">REB</th>
+                        <th style="padding:4px;">AST</th>
+                        <th style="padding:4px;">STL</th>
+                        <th style="padding:4px;">BLK</th>
+                        <th style="padding:4px;">FG</th>
+                        <th style="padding:4px;">3PT</th>
+                    </tr>
+                    ${players.map(p => `
+                        <tr style="border-top:1px solid rgba(255,255,255,0.06);${p.id === mvp?.id ? 'color:#ffd700;' : ''}">
+                            <td style="padding:4px;text-align:left;">${p.position} ${p.name.split(' ')[1] || p.name}</td>
+                            <td style="padding:4px;text-align:center;">${p.points}</td>
+                            <td style="padding:4px;text-align:center;">${p.rebounds}</td>
+                            <td style="padding:4px;text-align:center;">${p.assists}</td>
+                            <td style="padding:4px;text-align:center;">${p.steals}</td>
+                            <td style="padding:4px;text-align:center;">${p.blocks}</td>
+                            <td style="padding:4px;text-align:center;">${p.fgMade}/${p.fgAttempted}</td>
+                            <td style="padding:4px;text-align:center;">${p.threePtMade}/${p.threePtAttempted}</td>
+                        </tr>
+                    `).join('')}
+                </table>
+            </div>
+        `;
+
+        el.innerHTML = `
+            <div class="modal-container wide" style="max-width:900px;">
+                <h2 style="text-align:center;font-size:2rem;color:#ff6b35;letter-spacing:3px;">${title}</h2>
+                <div style="text-align:center;font-size:2.5rem;font-weight:800;margin:15px 0;">
+                    <span style="${isWin ? 'color:#4ade80;' : 'color:#ccc;'}">${homeTeam}: ${homeScore}</span>
+                    <span style="color:#ff6b35;margin:0 15px;">-</span>
+                    <span style="${!isWin ? 'color:#4ade80;' : 'color:#ccc;'}">${awayScore} :${awayTeam}</span>
+                </div>
+                ${mvp ? `<div style="text-align:center;color:#ffd700;font-size:1rem;letter-spacing:2px;margin-bottom:15px;">
+                    \u2605 MVP: ${mvp.name} \u2014 ${mvp.gameStats.points} PTS, ${mvp.gameStats.rebounds} REB, ${mvp.gameStats.assists} AST \u2605
+                </div>` : ''}
+                <div style="display:flex;gap:20px;flex-wrap:wrap;margin:10px 0 20px;">
+                    ${renderTeamBox(homeTeam, homePlayers)}
+                    ${renderTeamBox(awayTeam, awayPlayers)}
+                </div>
+                <div style="text-align:center;">
+                    <button class="menu-btn primary" id="btn-box-continue">CONTINUE</button>
+                </div>
+            </div>
+        `;
+        document.getElementById('btn-box-continue').onclick = () => {
+            el.classList.add('hidden');
+            onContinue();
+        };
+    }
 }
